@@ -1,3 +1,5 @@
+> **Status:** in development. Repository contains the AI module structure (detection, tracking, analysis, models), a FastAPI backend, and a Next.js/TypeScript frontend. The feature list below describes the project objectives and roadmap; not all are complete yet.
+
 # ⚽ FootVision AI
 
 ## Real-Time Football Analytics & Prediction Platform
