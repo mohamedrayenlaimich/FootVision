@@ -1,0 +1,16 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+# Pinned CPU-only deployment requirements (Python 3.11, Linux x86_64 Docker)
+torch==2.14.0+cpu
+torchvision==0.29.0+cpu
+ultralytics==8.4.164
+opencv-python==5.0.0.93
+numpy==2.4.6
+imageio-ffmpeg==0.6.0
+fastapi==0.142.0
+uvicorn[standard]==0.54.0
+pydantic==2.13.5
+python-multipart==0.0.32
+httpx==0.28.1
+requests==2.34.2
+python-dotenv==1.2.4
+psutil==7.2.2

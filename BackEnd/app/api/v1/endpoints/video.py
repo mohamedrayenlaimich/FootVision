@@ -1,14 +1,18 @@
 import json
 import logging
+import math
 import os
 import re
 import shutil
 import uuid
+from collections import deque
 from pathlib import Path
+from threading import Lock
+from time import monotonic
 from typing import Optional
 
 import cv2
-from fastapi import APIRouter, UploadFile, File, HTTPException, BackgroundTasks, Query
+from fastapi import APIRouter, UploadFile, File, HTTPException, BackgroundTasks, Query, Request
 from fastapi.responses import FileResponse
 
 from app.core.config import settings
@@ -24,8 +28,116 @@ ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv"}
 # In-memory status store for video analysis jobs
 processing_jobs = {}
 
+# Public-demo safeguards: one active job at a time and per-client sliding-window rate limit.
+ACTIVE_JOB_STATUSES = {"uploaded", "processing"}
+_job_state_lock = Lock()
+_rate_limit_lock = Lock()
+_rate_limit_events: dict[str, deque[float]] = {}
+
 # Lazy pipeline singleton instance
 _pipeline: Optional[VideoAnalysisPipeline] = None
+
+
+def _client_identifier(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        client_ip = forwarded.split(",")[0].strip()
+        if client_ip:
+            return client_ip
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+def _prune_rate_limit_events(events: deque[float], cutoff: float) -> None:
+    while events and events[0] <= cutoff:
+        events.popleft()
+
+
+def _check_rate_limit(request: Request) -> None:
+    key = _client_identifier(request)
+    now = monotonic()
+    window = settings.RATE_LIMIT_WINDOW_SECONDS
+    max_requests = settings.RATE_LIMIT_MAX_REQUESTS
+    with _rate_limit_lock:
+        events = _rate_limit_events.get(key)
+        if not events:
+            return
+        _prune_rate_limit_events(events, now - window)
+        if not events:
+            _rate_limit_events.pop(key, None)
+            return
+        if len(events) >= max_requests:
+            retry_after = max(1, int(math.ceil(events[0] + window - now)))
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    f"Rate limit exceeded: maximum {max_requests} video analysis requests "
+                    f"per {window} seconds. Please retry in {retry_after} seconds."
+                ),
+                headers={"Retry-After": str(retry_after)},
+            )
+
+
+def _consume_rate_limit(key: str) -> None:
+    now = monotonic()
+    window = settings.RATE_LIMIT_WINDOW_SECONDS
+    max_requests = settings.RATE_LIMIT_MAX_REQUESTS
+    with _rate_limit_lock:
+        if len(_rate_limit_events) > 2048:
+            cutoff = now - window
+            for existing_key in list(_rate_limit_events):
+                events = _rate_limit_events[existing_key]
+                _prune_rate_limit_events(events, cutoff)
+                if not events:
+                    _rate_limit_events.pop(existing_key, None)
+        events = _rate_limit_events.setdefault(key, deque())
+        _prune_rate_limit_events(events, now - window)
+        if len(events) >= max_requests:
+            retry_after = max(1, int(math.ceil(events[0] + window - now)))
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    f"Rate limit exceeded: maximum {max_requests} video analysis requests "
+                    f"per {window} seconds. Please retry in {retry_after} seconds."
+                ),
+                headers={"Retry-After": str(retry_after)},
+            )
+        events.append(now)
+
+
+def _active_job_ids_locked() -> list[str]:
+    return [
+        job_id
+        for job_id, job in processing_jobs.items()
+        if job.get("status") in ACTIVE_JOB_STATUSES
+    ]
+
+
+def _busy_error() -> HTTPException:
+    return HTTPException(
+        status_code=429,
+        detail=(
+            "The demo analyzer is busy processing another clip. "
+            "Only one video job runs at a time; please retry in about 30 seconds."
+        ),
+        headers={"Retry-After": "30"},
+    )
+
+
+def _ensure_not_busy() -> None:
+    with _job_state_lock:
+        if _active_job_ids_locked():
+            raise _busy_error()
+
+
+def _register_job(request: Request, video_id: str, job_data: dict) -> None:
+    """Atomically enforce single-job and rate limits, then record the accepted job."""
+    with _job_state_lock:
+        if _active_job_ids_locked():
+            raise _busy_error()
+        _consume_rate_limit(_client_identifier(request))
+        processing_jobs[video_id] = job_data
 
 
 def get_pipeline() -> VideoAnalysisPipeline:
@@ -121,6 +233,7 @@ def run_video_pipeline_job(
             output_telemetry_path=output_telemetry_path,
             progress_callback=on_progress,
             max_frames=max_frames,
+            timeout_seconds=settings.JOB_TIMEOUT_SECONDS,
         )
 
         processing_jobs[video_id]["status"] = "completed"
@@ -141,15 +254,26 @@ def run_video_pipeline_job(
 
         logger.info(f"Video job {video_id} completed successfully.")
 
+    except TimeoutError as err:
+        logger.warning(f"Video job {video_id} timed out: {err}")
+        job = processing_jobs.get(video_id)
+        if job is not None:
+            job["status"] = "failed"
+            job["error_message"] = str(err)
+            job["current_stage"] = "Timed Out"
+
     except Exception as err:
         logger.exception(f"Error in video pipeline job {video_id}: {err}")
-        processing_jobs[video_id]["status"] = "failed"
-        processing_jobs[video_id]["error_message"] = str(err)
-        processing_jobs[video_id]["current_stage"] = "Failed"
+        job = processing_jobs.get(video_id)
+        if job is not None:
+            job["status"] = "failed"
+            job["error_message"] = str(err)
+            job["current_stage"] = "Failed"
 
 
 @router.post("/upload", response_model=VideoUploadResponse, summary="Upload match video for AI visual tracking")
 async def upload_video(
+    request: Request,
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     max_frames: Optional[int] = Query(None, description="Optional limit of frames to process for quick preview"),
@@ -157,9 +281,12 @@ async def upload_video(
         None,
         ge=1,
         le=10,
-        description="Inference frame stride (1=every frame, 2=CPU default speedup)",
+        description="Inference frame stride (1=every frame, 3=public CPU default)",
     ),
 ):
+    _check_rate_limit(request)
+    _ensure_not_busy()
+
     display_filename = sanitize_filename(file.filename)
     extension = Path(display_filename).suffix.lower()
     if extension not in ALLOWED_VIDEO_EXTENSIONS:
@@ -196,7 +323,7 @@ async def upload_video(
 
         validate_uploaded_video(file_path)
 
-        processing_jobs[video_id] = {
+        _register_job(request, video_id, {
             "video_id": video_id,
             "filename": display_filename,
             "status": "uploaded",
@@ -206,7 +333,7 @@ async def upload_video(
             "processed_frames": 0,
             "file_path": file_path,
             "original_video_url": f"/api/v1/video/original/{video_id}",
-        }
+        })
 
         # Launch real AI computer vision pipeline asynchronously in background
         background_tasks.add_task(
@@ -225,10 +352,12 @@ async def upload_video(
             file_size_bytes=file_size,
         )
     except HTTPException:
+        processing_jobs.pop(video_id, None)
         if os.path.exists(file_path):
             os.remove(file_path)
         raise
     except Exception as e:
+        processing_jobs.pop(video_id, None)
         if os.path.exists(file_path):
             os.remove(file_path)
         raise HTTPException(status_code=500, detail=f"Failed to process video upload: {str(e)}")
@@ -236,6 +365,7 @@ async def upload_video(
 
 @router.post("/process-sample", response_model=VideoUploadResponse, summary="Process existing test sample video")
 def process_sample_video(
+    request: Request,
     background_tasks: BackgroundTasks,
     max_frames: Optional[int] = Query(150, description="Number of frames to process (default 150 for quick demo)"),
     process_every_n: Optional[int] = Query(None, ge=1, le=10),
@@ -243,42 +373,62 @@ def process_sample_video(
     """
     Convenience endpoint: process Data/raw/test.mp4 directly without uploading.
     """
+    _check_rate_limit(request)
+    _ensure_not_busy()
+
     raw_sample = os.path.join(settings.BASE_DIR, "Data", "raw", "test.mp4")
     if not os.path.exists(raw_sample):
         raise HTTPException(status_code=404, detail="Data/raw/test.mp4 sample video not found on server.")
 
     video_id = str(uuid.uuid4())
     target_path = os.path.join(settings.UPLOAD_DIR, f"{video_id}_sample_test.mp4")
-    shutil.copy2(raw_sample, target_path)
-    file_size = os.path.getsize(target_path)
+    try:
+        shutil.copy2(raw_sample, target_path)
+        file_size = os.path.getsize(target_path)
+        if file_size > settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Sample video too large. Maximum allowed size is {settings.MAX_UPLOAD_SIZE_MB} MB.",
+            )
+        validate_uploaded_video(target_path)
 
-    processing_jobs[video_id] = {
-        "video_id": video_id,
-        "filename": "sample_match.mp4",
-        "status": "uploaded",
-        "current_stage": "Sample Ingested",
-        "progress_percentage": 0.0,
-        "total_frames": 0,
-        "processed_frames": 0,
-        "file_path": target_path,
-        "original_video_url": f"/api/v1/video/original/{video_id}",
-    }
+        _register_job(request, video_id, {
+            "video_id": video_id,
+            "filename": "sample_match.mp4",
+            "status": "uploaded",
+            "current_stage": "Sample Ingested",
+            "progress_percentage": 0.0,
+            "total_frames": 0,
+            "processed_frames": 0,
+            "file_path": target_path,
+            "original_video_url": f"/api/v1/video/original/{video_id}",
+        })
 
-    background_tasks.add_task(
-        run_video_pipeline_job,
-        video_id,
-        target_path,
-        max_frames,
-        process_every_n,
-    )
+        background_tasks.add_task(
+            run_video_pipeline_job,
+            video_id,
+            target_path,
+            max_frames,
+            process_every_n,
+        )
 
-    return VideoUploadResponse(
-        video_id=video_id,
-        filename="sample_match.mp4",
-        status="uploaded",
-        message="Sample match video loaded. AI tracking started in background.",
-        file_size_bytes=file_size,
-    )
+        return VideoUploadResponse(
+            video_id=video_id,
+            filename="sample_match.mp4",
+            status="uploaded",
+            message="Sample match video loaded. AI tracking started in background.",
+            file_size_bytes=file_size,
+        )
+    except HTTPException:
+        processing_jobs.pop(video_id, None)
+        if os.path.exists(target_path):
+            os.remove(target_path)
+        raise
+    except Exception as e:
+        processing_jobs.pop(video_id, None)
+        if os.path.exists(target_path):
+            os.remove(target_path)
+        raise HTTPException(status_code=500, detail=f"Failed to process sample video: {str(e)}")
 
 
 @router.get("/status/{video_id}", response_model=VideoStatusResponse, summary="Get tracking job status and metrics")

@@ -1,0 +1,36 @@
+.git
+.gitignore
+.venv
+venv
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+.mypy_cache
+
+# Frontend, tests and docs are not needed in the backend image
+FrontEnd
+Tests
+docs
+tmp
+temp
+
+# Local secrets, clips, weights and generated outputs (never bake these)
+.env
+.env.*
+*.log
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.webm
+*.pt
+*.pth
+*.onnx
+BackEnd/.env
+BackEnd/.env.*
+BackEnd/Data
+Data/raw
+Data/processed/annotated_*
+Data/processed/tracked_*
+Data/processed/tracking_*.json

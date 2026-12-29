@@ -1,13 +1,16 @@
 # FootVision Local CPU Demo (Measured)
 
 This is the proven, low-resource demo path for an 8 GB CPU-only machine. It uses a short clip,
-`yolov8n`, frame stride 3, and a server-side upload cap of 50 MB / 60 s. No model training, GPU,
-or external video download is required.
+`yolov8n`, frame stride 3, and current server-side defaults of 20 MB / 30 s. No model training,
+GPU, or external video download is required. For the prepared free hosted path, see
+[DEPLOY.md](DEPLOY.md).
 
 ## Measured result
 
 Run on a Windows host with 8 GB RAM, CPU-only PyTorch (`torch 2.14.0+cpu`, CUDA unavailable),
-`yolov8n.pt`, and upload caps `MAX_UPLOAD_SIZE_MB=50`, `MAX_VIDEO_DURATION_SECONDS=60`.
+`yolov8n.pt`, and (at the time of the measured run) local caps `MAX_UPLOAD_SIZE_MB=50`,
+`MAX_VIDEO_DURATION_SECONDS=60`. Current defaults are 20 MB / 30 s; the measured 4.2 MB / 20.0 s
+clip is valid under both.
 
 | Item | Measured value |
 | --- | --- |
@@ -33,7 +36,8 @@ Run on a Windows host with 8 GB RAM, CPU-only PyTorch (`torch 2.14.0+cpu`, CUDA 
 
 ### After the run
 
-- `pytest -q`: **49 passed**, 1 Starlette/httpx deprecation warning (current checks including telemetry analytics tests).
+- `pytest -q` at Phase 2: **49 passed**, 1 Starlette/httpx deprecation warning. After Phase 5 deploy
+  safeguards were added, the suite is **56 passed** (same single warning).
 - `npm run build` in `FrontEnd`: succeeded (Next.js 16.3.7, webpack). The host's native SWC
   `.node` binary fails to load, so Next falls back to WASM; the build completes normally.
 - Frontend smoke check: `next start` served `http://127.0.0.1:3000/` with 200; headless Chrome
@@ -48,12 +52,14 @@ Run on a Windows host with 8 GB RAM, CPU-only PyTorch (`torch 2.14.0+cpu`, CUDA 
 
 ## Clip requirements
 
-- 20-30 s, 720p or lower, H.264 MP4 is ideal for this demo.
-- Upload limit: **50 MB** and **60 s** by default (`MAX_UPLOAD_SIZE_MB`,
-  `MAX_VIDEO_DURATION_SECONDS` in `BackEnd/.env`).
+- 20-30 s, 720p or lower, H.264 MP4 is ideal for this demo (10-20 s is safer on the hosted free
+  CPU Space with its 180 s job timeout).
+- Upload limit: **20 MB** and **30 s** by default (`MAX_UPLOAD_SIZE_MB`,
+  `MAX_VIDEO_DURATION_SECONDS`; override in `BackEnd/.env` for local experiments).
 - Use your own short football clip, or trim an existing local sample. Do not commit clips;
   `Data/raw/` is gitignored.
-- If you only have the 113 s `Data/raw/test.mp4`, trim it first; it exceeds the 60 s upload cap.
+- If you only have the 113 s `Data/raw/test.mp4`, trim it first; it exceeds the 30 s upload cap
+  (and the older 60 s cap too).
 
 ## Setup (PowerShell)
 
@@ -99,7 +105,7 @@ If PowerShell blocks `npm.ps1`, use `npm.cmd` (for example `npm.cmd run build`).
 
 To reproduce the measured run in the UI:
 
-1. Set **Processing Mode** to **Ultra Fast (Every 3rd Frame)**.
+1. Keep **Processing Mode** at the default **CPU Default (Every 3rd Frame - Recommended)**.
 2. Set **Sample Duration** to **Complete Video (Full Duration)**. The default 180-frame option
    is a faster ~6 s preview and will not process the whole 20 s clip.
 3. Click the upload drop zone and choose `Data\raw\demo_clip_20s.mp4`.
@@ -133,9 +139,15 @@ done to reclaim disk space.
 The test suite covers these behaviors:
 
 - Unsupported file extension, empty file, or non-video bytes with a `.mp4` extension: rejected.
-- File larger than `MAX_UPLOAD_SIZE_MB`: rejected with 413.
+- File larger than `MAX_UPLOAD_SIZE_MB`: rejected with 413 (the UI also pre-checks 20 MB).
 - Video longer than `MAX_VIDEO_DURATION_SECONDS`: rejected with 400 (for example, the 113 s
-  `Data/raw/test.mp4` with the 60 s default).
+  `Data/raw/test.mp4` with the 30 s default; the UI also pre-checks 30 s).
+- Second upload while a job is active: `429` with a clear busy message (`Retry-After: 30`); no
+  queue and only one active job at a time.
+- More than 5 accepted video jobs per client in 10 minutes: `429` rate-limit message with
+  `Retry-After`; invalid uploads do not consume quota.
+- Job exceeding `JOB_TIMEOUT_SECONDS` (default 180 s): marked failed with a timeout message and
+  partial output is removed.
 - Missing model weights: `VideoAnalysisPipeline` raises `FileNotFoundError` telling you to run
   `python AI/models/setup_model.py` (asserted in `Tests/backend/test_video_pipeline.py`).
 - Unknown video id on status/stream/download: 404.

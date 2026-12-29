@@ -6,12 +6,14 @@ identity tracking, or physical pitch metrics.
 ## Before you present (do this once)
 
 1. Follow [../DEMO.md](../DEMO.md): start the backend on `127.0.0.1:8000` and frontend on
-   `http://localhost:3000/#video`.
-2. Upload the 20 s clip with **Ultra Fast (Every 3rd Frame)** and **Complete Video (Full
-   Duration)**. Wait for `AI Video Tracking Analysis Complete!` — measured ~85 s on the 8 GB CPU
-   host, so do not start this during a 2-minute talk.
+   `http://localhost:3000/#video`. For the free hosted demo, follow [../DEPLOY.md](../DEPLOY.md);
+   wake the Space first because free CPU Spaces can take 30-90 s to cold-start.
+2. Upload the 20 s clip with the default **CPU Default (Every 3rd Frame - Recommended)** and
+   **Complete Video (Full Duration)**. Wait for `AI Video Tracking Analysis Complete!` — measured
+   ~85 s on the 8 GB CPU host, so do not start this during a 2-minute talk.
 3. Keep the backend and browser tab open. The frontend does not restore the current job after a
-   page reload, and restarting the backend loses in-memory job status.
+   page reload, and restarting the backend loses in-memory job status. On the hosted Space, only one
+   job runs at a time and outputs are ephemeral.
 4. Have [../DEMO.md](../DEMO.md) and this file open as backup. If the live demo fails, show the
    measured numbers below and explain the architecture; never invent results.
 
@@ -71,8 +73,8 @@ calibration."
 
 **Say:**
 "Telemetry is sampled per frame with boxes, team labels, and ball state, and the annotated MP4 was
-decoded end-to-end during validation. Upload size and duration caps of 50 megabytes and 60 seconds
-keep this usable on an 8 GB machine."
+decoded end-to-end during validation. Public-demo defaults cap uploads at 20 megabytes and 30
+seconds with one active job and a 180-second timeout to keep this usable on free CPU hosting."
 
 ### 1:50-2:00 — Close
 
@@ -114,12 +116,14 @@ heuristics or placeholder inputs; the prediction demo is not fed by live team fo
 
 **Q: How fast and how much memory?**
 A: The measured 20 s / 720p clip took 84.39 s processing (85.23 s wall) with stride 3 and
-`yolov8n.pt`; backend process-tree peak RSS was 382.6 MB. Use 20-30 s clips and stride 2-3 on 8 GB.
+`yolov8n.pt`; backend process-tree peak RSS was 382.6 MB. Use 20-30 s clips (10-20 s on free hosted
+CPU) and the default stride 3 on 8 GB.
 
 **Q: What about licences and secrets?**
 A: This repo's code is Apache-2.0, but Ultralytics YOLO and `yolov8n.pt` weights are AGPL-3.0;
 review obligations before network-service or commercial use. API keys and `.env` files are never
-committed; rotate any credentials previously exposed in local history.
+committed; rotate any credentials previously exposed in local history. The free hosted path keeps
+keys only in Hugging Face Space settings and never in the frontend.
 
 **Q: What are the next concrete steps?**
 A: Pitch calibration/homography for physical metrics, player Re-ID and jersey OCR, a larger

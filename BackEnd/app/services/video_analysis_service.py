@@ -135,6 +135,7 @@ class VideoAnalysisPipeline:
         output_telemetry_path: str,
         progress_callback: Optional[Callable[[Dict], None]] = None,
         max_frames: Optional[int] = None,
+        timeout_seconds: Optional[float] = None,
     ) -> Dict:
         """
         Processes the input video file and writes:
@@ -207,6 +208,20 @@ class VideoAnalysisPipeline:
             frame_idx += 1
             if max_frames and frame_idx > max_frames:
                 break
+
+            if timeout_seconds is not None and (time.perf_counter() - t_start) >= timeout_seconds:
+                cap.release()
+                writer.release()
+                for partial_path in {output_video_path, output_video_path.replace(".mp4", ".avi")}:
+                    if os.path.exists(partial_path):
+                        try:
+                            os.remove(partial_path)
+                        except OSError as cleanup_err:
+                            logger.warning(f"Could not remove partial output {partial_path}: {cleanup_err}")
+                raise TimeoutError(
+                    f"Video processing exceeded the {timeout_seconds:g}-second job timeout. "
+                    "Try a shorter clip or a higher frame stride."
+                )
 
             timestamp_sec = round(frame_idx / max(1.0, fps), 3)
 

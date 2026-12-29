@@ -6,7 +6,57 @@ import {
   Download, Eye, EyeOff, Sparkles, RefreshCw, Layers, Shield, Radio,
   Compass, ChevronDown, ChevronUp, Clock, Cpu, Sliders
 } from "lucide-react";
-import { API_BASE_URL } from "@/lib/api/config";
+import {
+  API_BASE_URL,
+  DEFAULT_FRAME_STRIDE,
+  MAX_UPLOAD_SIZE_MB,
+  MAX_VIDEO_DURATION_SECONDS,
+} from "@/lib/api/config";
+
+async function readApiError(res: Response, fallback: string): Promise<string> {
+  let detail = "";
+  try {
+    const data = await res.json();
+    if (typeof data?.detail === "string") detail = data.detail;
+  } catch {
+    detail = "";
+  }
+
+  if (res.status === 429) {
+    return detail || "The demo analyzer is busy or your request limit was reached. Please retry shortly.";
+  }
+  if ([502, 503, 504].includes(res.status)) {
+    return "The free demo backend is waking up or restarting. Wait 30-60 seconds and retry.";
+  }
+  return detail || fallback;
+}
+
+function networkErrorMessage(): string {
+  return "Could not reach the demo backend. If the free Hugging Face Space was asleep, it can take 30-60 seconds to wake up. Wait a moment and retry.";
+}
+
+function getBrowserVideoDurationSeconds(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    let settled = false;
+    let timeoutId: ReturnType<typeof setTimeout>;
+    const finish = (duration: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+      URL.revokeObjectURL(url);
+      resolve(duration);
+    };
+    timeoutId = setTimeout(() => finish(null), 5000);
+    video.preload = "metadata";
+    video.onloadedmetadata = () => {
+      finish(Number.isFinite(video.duration) ? video.duration : null);
+    };
+    video.onerror = () => finish(null);
+    video.src = url;
+  });
+}
 
 interface VideoStatus {
   video_id: string;
@@ -96,6 +146,7 @@ export default function VideoProcessor() {
   const [currentStep, setCurrentStep] = useState<number>(0);
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
+  const [backendNotice, setBackendNotice] = useState<string | null>(null);
   const [jobStatus, setJobStatus] = useState<VideoStatus | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
   const [analytics, setAnalytics] = useState<TelemetryAnalytics | null>(null);
@@ -114,7 +165,7 @@ export default function VideoProcessor() {
   const [showTrails, setShowTrails] = useState<boolean>(true);
 
   // Advanced configuration
-  const [frameStride, setFrameStride] = useState<number>(2);
+  const [frameStride, setFrameStride] = useState<number>(DEFAULT_FRAME_STRIDE);
   const [maxFramesOption, setMaxFramesOption] = useState<number>(180); // 180 frames = 6 seconds preview, fast on CPU
   const [showTelemetryTable, setShowTelemetryTable] = useState<boolean>(false);
 
@@ -122,6 +173,7 @@ export default function VideoProcessor() {
   const originalVideoRef = useRef<HTMLVideoElement>(null);
   const processedVideoRef = useRef<HTMLVideoElement>(null);
   const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const pollFailuresRef = useRef<number>(0);
 
   const steps = [
     { title: "Ingestion & Geometry", desc: "Frame parsing & pitch polygon validation" },
@@ -141,10 +193,14 @@ export default function VideoProcessor() {
   const startPollingStatus = (videoId: string) => {
     if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
 
+    pollFailuresRef.current = 0;
+    setBackendNotice(null);
     pollIntervalRef.current = setInterval(async () => {
       try {
         const res = await fetch(`${API_BASE_URL}/video/status/${videoId}`);
         if (res.ok) {
+          pollFailuresRef.current = 0;
+          setBackendNotice(null);
           const data: VideoStatus = await res.json();
           setJobStatus(data);
           const pct = data.progress_percentage || 0;
@@ -177,21 +233,57 @@ export default function VideoProcessor() {
               .catch(() => {});
           } else if (data.status === "failed") {
             if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+            setBackendNotice(null);
             setIsProcessing(false);
             setError(data.error_message || "Video analysis pipeline failed");
           }
+        } else if ([502, 503, 504].includes(res.status)) {
+          pollFailuresRef.current += 1;
+          if (pollFailuresRef.current >= 2) {
+            setBackendNotice(
+              "The free demo backend is waking up or restarting. Waiting for it to respond (can take 30-60 seconds)..."
+            );
+          }
         }
       } catch (err: any) {
-        // Transient network error
+        // Transient network error while the free backend wakes up
+        pollFailuresRef.current += 1;
+        if (pollFailuresRef.current >= 2) {
+          setBackendNotice(
+            "Connection to the free demo backend was interrupted. It may be waking up (30-60 seconds); retrying automatically..."
+          );
+        }
       }
     }, 600);
   };
 
   const handleFileUpload = async (file: File) => {
+    setError(null);
+    setBackendNotice(null);
+    setStatusMessage(`Checking ${file.name}...`);
+
+    if (file.size > MAX_UPLOAD_SIZE_MB * 1024 * 1024) {
+      setError(
+        `File is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). ` +
+          `The public demo allows up to ${MAX_UPLOAD_SIZE_MB} MB.`
+      );
+      setStatusMessage("");
+      return;
+    }
+
+    const durationSeconds = await getBrowserVideoDurationSeconds(file);
+    if (durationSeconds !== null && durationSeconds > MAX_VIDEO_DURATION_SECONDS) {
+      setError(
+        `Video is too long (${durationSeconds.toFixed(1)} s). ` +
+          `The public demo allows up to ${MAX_VIDEO_DURATION_SECONDS} seconds.`
+      );
+      setStatusMessage("");
+      return;
+    }
+
     setIsProcessing(true);
     setProgress(3);
     setCurrentStep(0);
-    setError(null);
     setAnalytics(null);
     setTelemetry(null);
     setStatusMessage(`Uploading ${file.name}...`);
@@ -210,15 +302,17 @@ export default function VideoProcessor() {
       });
 
       if (!res.ok) {
-        const errData = await res.json().catch(() => ({ detail: "Upload failed" }));
-        throw new Error(errData.detail || "Upload failed");
+        throw new Error(await readApiError(res, "Upload failed"));
       }
 
       const data = await res.json();
       setStatusMessage("Video ingested. Running computer vision & tracking models...");
       startPollingStatus(data.video_id);
     } catch (err: any) {
-      setError(err.message || "Failed to process video");
+      const message =
+        err instanceof TypeError ? networkErrorMessage() : err.message || "Failed to process video";
+      setError(message);
+      setStatusMessage("");
       setIsProcessing(false);
     }
   };
@@ -228,6 +322,7 @@ export default function VideoProcessor() {
     setProgress(5);
     setCurrentStep(0);
     setError(null);
+    setBackendNotice(null);
     setAnalytics(null);
     setTelemetry(null);
     setStatusMessage("Ingesting project sample video (Data/raw/test.mp4)...");
@@ -242,23 +337,28 @@ export default function VideoProcessor() {
       });
 
       if (!res.ok) {
-        const errData = await res.json().catch(() => ({ detail: "Sample processing failed" }));
-        throw new Error(errData.detail || "Failed to load sample");
+        throw new Error(await readApiError(res, "Sample processing failed"));
       }
 
       const data = await res.json();
       setStatusMessage("Sample loaded. Running ByteTrack & team kit classifiers...");
       startPollingStatus(data.video_id);
     } catch (err: any) {
-      setError(err.message || "Failed to start sample analysis");
+      const message =
+        err instanceof TypeError
+          ? networkErrorMessage()
+          : err.message || "Failed to start sample analysis";
+      setError(message);
+      setStatusMessage("");
       setIsProcessing(false);
     }
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
-      handleFileUpload(e.target.files[0]);
+      void handleFileUpload(e.target.files[0]);
     }
+    e.target.value = "";
   };
 
   // Synchronized playback controls
@@ -346,8 +446,15 @@ export default function VideoProcessor() {
         </div>
       )}
 
+      {backendNotice && (
+        <div className="flex items-center gap-3 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
+          <Clock className="w-5 h-5 flex-shrink-0" />
+          <span className="flex-1">{backendNotice}</span>
+        </div>
+      )}
+
       {/* ── PROCESSING SETTINGS ACCORDION ───────────────────────────── */}
-      <div className="bg-slate-900/40 rounded-2xl border border-slate-800/80 p-4">
+      <div className="bg-slate-900/40 rounded-2xl border border-slate-800/80 p-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-4 text-xs">
           <div className="flex items-center gap-2 text-slate-300 font-semibold">
             <Sliders className="w-4 h-4 text-cyan-400" />
@@ -364,9 +471,9 @@ export default function VideoProcessor() {
                 disabled={isProcessing}
                 className="bg-slate-800 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1 focus:outline-none focus:border-emerald-500"
               >
-                <option value={1}>Every Frame (1x Full Tracking)</option>
-                <option value={2}>Fast CPU Mode (Every 2nd Frame - Default)</option>
-                <option value={3}>Ultra Fast (Every 3rd Frame)</option>
+                <option value={1}>Every Frame (1x Full Tracking - Slow on CPU)</option>
+                <option value={2}>Fast CPU Mode (Every 2nd Frame)</option>
+                <option value={3}>CPU Default (Every 3rd Frame - Recommended)</option>
               </select>
             </div>
 
@@ -386,6 +493,11 @@ export default function VideoProcessor() {
               </select>
             </div>
           </div>
+        </div>
+        <div className="text-[11px] text-slate-400 border-t border-slate-800/80 pt-3">
+          <span className="font-semibold text-slate-300">Free public demo limits:</span>{" "}
+          upload ≤ {MAX_UPLOAD_SIZE_MB} MB · duration ≤ {MAX_VIDEO_DURATION_SECONDS} s · YOLOv8n ·
+          default frame stride {DEFAULT_FRAME_STRIDE} · one video job at a time. Short 720p clips work best.
         </div>
       </div>
 
@@ -415,6 +527,10 @@ export default function VideoProcessor() {
           </p>
           <p className="text-xs text-slate-500 mt-1 max-w-md">
             Compatible formats: MP4 (H.264), AVI, MOV, MKV. Analyzes player jerseys, referee official kit, and ball tracking.
+          </p>
+          <p className="text-[11px] text-emerald-300/80 mt-2">
+            Max {MAX_UPLOAD_SIZE_MB} MB · Max {MAX_VIDEO_DURATION_SECONDS} s · Default stride{" "}
+            {DEFAULT_FRAME_STRIDE}
           </p>
           {statusMessage && (
             <div className="mt-3 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold animate-pulse">

@@ -6,20 +6,44 @@ from dotenv import load_dotenv
 _env_path = Path(__file__).resolve().parent.parent.parent / ".env"
 load_dotenv(dotenv_path=_env_path, override=True)
 
+_DEFAULT_CORS_ORIGINS = [
+    "http://localhost",
+    "http://localhost:3000",
+    "http://localhost:8000",
+    "http://127.0.0.1:3000",
+    "http://127.0.0.1:8000",
+]
+
+
+def _load_cors_origins() -> list[str]:
+    """Load comma-separated origins from FRONTEND_ORIGIN / BACKEND_CORS_ORIGINS."""
+    origins: list[str] = []
+    for env_name in ("FRONTEND_ORIGIN", "BACKEND_CORS_ORIGINS"):
+        raw = os.getenv(env_name, "")
+        for value in raw.split(","):
+            origin = value.strip().rstrip("/")
+            if origin and origin not in origins:
+                origins.append(origin)
+    return origins or list(_DEFAULT_CORS_ORIGINS)
+
+
+def _env_int(name: str, default: int, minimum: int = 1) -> int:
+    try:
+        return max(minimum, int(os.getenv(name, str(default))))
+    except ValueError:
+        return default
+
 
 class Settings:
     PROJECT_NAME: str = "FootVision AI Backend"
     VERSION: str = "1.0.0"
     API_V1_STR: str = "/api/v1"
 
-    # CORS Origins
-    BACKEND_CORS_ORIGINS: list[str] = [
-        "http://localhost",
-        "http://localhost:3000",
-        "http://localhost:8000",
-        "http://127.0.0.1:3000",
-        "http://127.0.0.1:8000",
-    ]
+    # Server port (override with PORT on Hugging Face Spaces / container hosts)
+    PORT: int = _env_int("PORT", 8000)
+
+    # CORS Origins (override in production with FRONTEND_ORIGIN or comma-separated list)
+    BACKEND_CORS_ORIGINS: list[str] = _load_cors_origins()
 
     # Storage Paths
     BASE_DIR: str = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -27,13 +51,18 @@ class Settings:
     UPLOAD_DIR: str = os.path.join(BASE_DIR, "Data", "uploads")
     PROCESSED_DIR: str = os.path.join(BASE_DIR, "Data", "processed")
 
-    # Video upload safety limits (conservative local CPU demo defaults)
-    MAX_UPLOAD_SIZE_MB: int = int(os.getenv("MAX_UPLOAD_SIZE_MB", "50"))
-    MAX_VIDEO_DURATION_SECONDS: int = int(os.getenv("MAX_VIDEO_DURATION_SECONDS", "60"))
+    # Public free-demo safety limits (override via environment variables)
+    MAX_UPLOAD_SIZE_MB: int = _env_int("MAX_UPLOAD_SIZE_MB", 20)
+    MAX_VIDEO_DURATION_SECONDS: int = _env_int("MAX_VIDEO_DURATION_SECONDS", 30)
     UPLOAD_CHUNK_SIZE: int = 1024 * 1024
 
+    # Public demo abuse / resource safeguards
+    RATE_LIMIT_MAX_REQUESTS: int = _env_int("RATE_LIMIT_MAX_REQUESTS", 5)
+    RATE_LIMIT_WINDOW_SECONDS: int = _env_int("RATE_LIMIT_WINDOW_SECONDS", 600)
+    JOB_TIMEOUT_SECONDS: int = _env_int("JOB_TIMEOUT_SECONDS", 180)
+
     # Computer vision defaults (CPU-friendly demo)
-    DEFAULT_FRAME_STRIDE: int = int(os.getenv("FRAME_STRIDE", "2"))
+    DEFAULT_FRAME_STRIDE: int = _env_int("FRAME_STRIDE", 3)
     YOLO_MODEL_PATH: str = os.getenv(
         "YOLO_MODEL_PATH",
         os.path.join(REPO_ROOT, "AI", "models", "yolov8n.pt"),
