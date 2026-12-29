@@ -1,13 +1,14 @@
 # FootVision
 
 FootVision is a local, CPU-friendly football video tracking demo with a match-data dashboard, plus
-a prepared free-deployment path (Hugging Face Spaces backend + Vercel frontend). It is
+a prepared $0 deployment path (Render Free backend + Vercel Hobby frontend). It is
 **demo-finished for short clips** (20-30 s, 720p or lower) on an 8 GB CPU-only machine. It is **not**
 a production match-analytics system, and it does not compute physical pitch metrics.
 
-**Demo status:** scoped local demo finished and free-deploy preparation added (no hosted deployment
-was performed by the assistant; owner steps are in [DEPLOY.md](DEPLOY.md)). See [DEMO.md](DEMO.md)
-for the measured run and [docs/PRESENTATION.md](docs/PRESENTATION.md) for a 2-minute demo script.
+**Demo status:** scoped local demo finished and Render/Vercel free-deploy preparation added (no
+hosted deployment was performed by the assistant; owner steps are in [DEPLOY.md](DEPLOY.md)). See
+[DEMO.md](DEMO.md) for the measured run and [docs/PRESENTATION.md](docs/PRESENTATION.md) for a
+2-minute demo script.
 
 ## Limitations (read first)
 
@@ -27,10 +28,12 @@ for the measured run and [docs/PRESENTATION.md](docs/PRESENTATION.md) for a 2-mi
 - **Not production infrastructure.** Video jobs are in memory (restarting the backend loses job
   status), there is no auth, database, queue, or multi-user isolation. Football-data endpoints need
   your own API keys; missing keys are reported honestly rather than faked.
-- **Hosted free tier is a public demo.** Hugging Face Spaces sleep after inactivity and cold-start;
-  uploads/outputs are ephemeral; only one video job runs at a time (a second request gets `429`);
-  accepted jobs are rate-limited per client; a 180 s job timeout applies. Current public defaults are
-  20 MB, 30 s, `yolov8n`, stride 3. See [DEPLOY.md](DEPLOY.md).
+- **Hosted free tier is a public demo.** Render Free has 512 MB RAM, sleeps after inactivity, and
+  cold-starts; uploads/outputs are ephemeral; only one video job runs at a time (a second request
+  gets `429`); accepted jobs are rate-limited per client; a 180 s job timeout applies. Current
+  public defaults are 20 MB, 30 s, `yolov8n`, stride 3, `YOLO_IMG_SIZE=480` on Render, 1
+  Torch/OpenCV thread, and cleanup of finished jobs after 30 min or 8 retained jobs. See
+  [DEPLOY.md](DEPLOY.md).
 - **Planned features are not implemented.** No numerical ML models (XGBoost/LightGBM), no live
   stream/URL ingestion, no player OCR, no pitch calibration.
 - **Security note:** rotate any credentials that were previously stored in a local `.env` file or
@@ -120,7 +123,8 @@ telemetry JSON and returns image-space observations plus the limitations list.
   lucide-react.
 - **Data clients:** football-data.org, API-Football, Sportmonks, Apify FotMob (optional keys).
 - **Storage:** local files for demo outputs; in-memory video job status (no database/queue).
-- **Deployment:** Docker on Hugging Face Spaces (CPU Basic) + Vercel Hobby; see [DEPLOY.md](DEPLOY.md).
+- **Deployment:** Render Free Python web service + Vercel Hobby; see [DEPLOY.md](DEPLOY.md). Optional
+  Docker files remain for a paid Hugging Face Space.
 
 ## Setup
 
@@ -148,6 +152,11 @@ FRAME_STRIDE=3
 JOB_TIMEOUT_SECONDS=180
 RATE_LIMIT_MAX_REQUESTS=5
 RATE_LIMIT_WINDOW_SECONDS=600
+TORCH_NUM_THREADS=1
+OPENCV_NUM_THREADS=1
+YOLO_IMG_SIZE=640
+JOB_RETENTION_SECONDS=1800
+MAX_STORED_JOBS=8
 # YOLO_MODEL_PATH=/absolute/path/to/AI/models/yolov8n.pt
 ```
 
@@ -203,13 +212,15 @@ Short version:
 
 For presenting, use the timed 2-minute script and Q&A in **[docs/PRESENTATION.md](docs/PRESENTATION.md)**.
 
-## Free deployment preparation (Hugging Face Spaces + Vercel)
+## Free deployment preparation (Render Free + Vercel Hobby)
 
-The repository includes a backend `Dockerfile`, `.dockerignore`, a Hugging Face Space README
-template, environment-driven CORS, and public demo safeguards (20 MB / 30 s limits, stride 3,
-one active job, per-client rate limit, 180 s job timeout). **Owner accounts are required**; follow
-**[DEPLOY.md](DEPLOY.md)** for exact steps, verification checks, free-tier sleep/ephemeral caveats,
-and cleanup. No secrets belong in code or chat, and the local demo remains unchanged.
+The repository includes a root `render.yaml` Blueprint, pinned CPU deployment requirements,
+environment-driven CORS, and public demo safeguards (20 MB / 30 s limits, stride 3, one active job,
+per-client rate limit, 180 s job timeout). The backend is tuned for Render Free's 512 MB RAM:
+`YOLO_IMG_SIZE=480`, 1 Torch/OpenCV thread, cleanup of failed/old outputs, and clear out-of-memory
+errors. **Owner accounts are required**; follow **[DEPLOY.md](DEPLOY.md)** for exact Render/Vercel
+steps, verification checks, free-tier sleep/ephemeral caveats, quota cleanup, and the optional paid
+Hugging Face Docker note. No secrets belong in code or chat, and the local demo remains unchanged.
 
 ## Screenshots (placeholders and capture instructions)
 
@@ -246,11 +257,11 @@ cd FrontEnd
 npm.cmd run build   # use npm.cmd if PowerShell blocks npm.ps1
 ```
 
-Current result: **56 passed**, 1 Starlette/httpx deprecation warning; Next.js production
+Current result: **67 passed**, 1 Starlette/httpx deprecation warning; Next.js production
 build succeeds (native SWC `.node` warning on this host falls back to WASM). The suite covers secret
 scanning, upload validation, pipeline helpers, telemetry-only analytics honesty (including a check
-that no speed/distance/heatmap/possession/sprint keys are returned), and public-deploy safeguards
-(rate limit, busy guard, job timeout, cleanup).
+that no speed/distance/heatmap/possession/sprint keys are returned), public-deploy safeguards
+(rate limit, busy guard, job timeout, cleanup), and Render Free config/low-RAM/OOM/pruning checks.
 
 ## API overview
 

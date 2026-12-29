@@ -32,7 +32,7 @@ async function readApiError(res: Response, fallback: string): Promise<string> {
 }
 
 function networkErrorMessage(): string {
-  return "Could not reach the demo backend. If the free Hugging Face Space was asleep, it can take 30-60 seconds to wake up. Wait a moment and retry.";
+  return "Could not reach the demo backend. If the free Render service was asleep, it can take 30-90 seconds to wake up. Wait a moment and retry.";
 }
 
 function getBrowserVideoDurationSeconds(file: File): Promise<number | null> {

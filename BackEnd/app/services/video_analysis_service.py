@@ -46,6 +46,15 @@ from video_annotator import VideoAnnotator
 logger = logging.getLogger("footvision.video_analysis")
 
 
+def _cleanup_output_files(paths: List[str]) -> None:
+    for path in set(p for p in paths if p):
+        if os.path.exists(path):
+            try:
+                os.remove(path)
+            except OSError as cleanup_err:
+                logger.warning(f"Could not remove partial output {path}: {cleanup_err}")
+
+
 class StaticAdFilter:
     """
     Detects and filters out stationary objects (advertising hoardings,
@@ -111,12 +120,16 @@ class VideoAnalysisPipeline:
         process_every_n: int = 1,
         conf_thresh: float = 0.40,
         iou_thresh: float = 0.45,
+        img_size: Optional[int] = None,
     ) -> None:
         self.model_path = model_path or settings.YOLO_MODEL_PATH
         self.polygon_path = polygon_path or str(PROJECT_ROOT / "Data" / "processed" / "pitch_polygon.json")
         self.process_every_n = max(1, process_every_n)
         self.conf_thresh = conf_thresh
         self.iou_thresh = iou_thresh
+        configured_img_size = img_size if img_size is not None else settings.YOLO_IMG_SIZE
+        self.img_size = max(320, min(640, int(configured_img_size)))
+        cv2.setNumThreads(settings.OPENCV_NUM_THREADS)
 
         if not os.path.exists(self.model_path):
             raise FileNotFoundError(
@@ -212,12 +225,13 @@ class VideoAnalysisPipeline:
             if timeout_seconds is not None and (time.perf_counter() - t_start) >= timeout_seconds:
                 cap.release()
                 writer.release()
-                for partial_path in {output_video_path, output_video_path.replace(".mp4", ".avi")}:
-                    if os.path.exists(partial_path):
-                        try:
-                            os.remove(partial_path)
-                        except OSError as cleanup_err:
-                            logger.warning(f"Could not remove partial output {partial_path}: {cleanup_err}")
+                _cleanup_output_files([
+                    output_video_path,
+                    output_video_path.replace(".mp4", ".avi"),
+                    output_video_path.replace(".mp4", "_web.mp4"),
+                    output_video_path.replace(".avi", "_web.mp4"),
+                    output_telemetry_path,
+                ])
                 raise TimeoutError(
                     f"Video processing exceeded the {timeout_seconds:g}-second job timeout. "
                     "Try a shorter clip or a higher frame stride."
@@ -231,15 +245,29 @@ class VideoAnalysisPipeline:
 
                 # Run YOLO tracking (person class 0, sports ball class 32)
                 # tracker="bytetrack.yaml" provides stable tracking IDs
-                results = self.model.track(
-                    source=frame,
-                    tracker="bytetrack.yaml",
-                    conf=self.conf_thresh,
-                    iou=self.iou_thresh,
-                    classes=[0, 32],
-                    persist=True,
-                    verbose=False,
-                )
+                try:
+                    results = self.model.track(
+                        source=frame,
+                        tracker="bytetrack.yaml",
+                        conf=self.conf_thresh,
+                        iou=self.iou_thresh,
+                        classes=[0, 32],
+                        imgsz=getattr(self, "img_size", settings.YOLO_IMG_SIZE),
+                        device="cpu",
+                        persist=True,
+                        verbose=False,
+                    )
+                except Exception:
+                    cap.release()
+                    writer.release()
+                    _cleanup_output_files([
+                        output_video_path,
+                        output_video_path.replace(".mp4", ".avi"),
+                        output_video_path.replace(".mp4", "_web.mp4"),
+                        output_video_path.replace(".avi", "_web.mp4"),
+                        output_telemetry_path,
+                    ])
+                    raise
 
                 person_tracks: List[Dict] = []
                 ball_detections: List[Dict] = []

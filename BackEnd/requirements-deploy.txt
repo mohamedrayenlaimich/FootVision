@@ -1,5 +1,5 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
-# Pinned CPU-only deployment requirements (Python 3.11, Linux x86_64 Docker)
+# Pinned CPU-only deployment requirements (Python 3.11, Linux x86_64 Render/Docker)
 torch==2.14.0+cpu
 torchvision==0.29.0+cpu
 ultralytics==8.4.164

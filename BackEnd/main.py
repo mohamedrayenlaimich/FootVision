@@ -7,6 +7,20 @@ from fastapi.middleware.cors import CORSMiddleware
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from app.core.config import settings
+
+# Keep CPU math libraries single-threaded on 512 MB Render Free instances.
+for _thread_env in (
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+):
+    os.environ.setdefault(_thread_env, str(settings.TORCH_NUM_THREADS))
+
+import torch
+
+torch.set_num_threads(settings.TORCH_NUM_THREADS)
+
 from app.api.v1.router import api_router
 
 app = FastAPI(

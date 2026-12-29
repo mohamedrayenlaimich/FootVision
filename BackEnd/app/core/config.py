@@ -34,12 +34,20 @@ def _env_int(name: str, default: int, minimum: int = 1) -> int:
         return default
 
 
+def _env_clamped_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+    except ValueError:
+        value = default
+    return max(minimum, min(maximum, value))
+
+
 class Settings:
     PROJECT_NAME: str = "FootVision AI Backend"
     VERSION: str = "1.0.0"
     API_V1_STR: str = "/api/v1"
 
-    # Server port (override with PORT on Hugging Face Spaces / container hosts)
+    # Server port (override with PORT on Render / container hosts)
     PORT: int = _env_int("PORT", 8000)
 
     # CORS Origins (override in production with FRONTEND_ORIGIN or comma-separated list)
@@ -61,8 +69,15 @@ class Settings:
     RATE_LIMIT_WINDOW_SECONDS: int = _env_int("RATE_LIMIT_WINDOW_SECONDS", 600)
     JOB_TIMEOUT_SECONDS: int = _env_int("JOB_TIMEOUT_SECONDS", 180)
 
-    # Computer vision defaults (CPU-friendly demo)
+    # Finished job/artifact retention for ephemeral low-storage deployments
+    JOB_RETENTION_SECONDS: int = _env_int("JOB_RETENTION_SECONDS", 1800)
+    MAX_STORED_JOBS: int = _env_int("MAX_STORED_JOBS", 8)
+
+    # Computer vision defaults (CPU-friendly demo, tuned for Render Free 512 MB)
     DEFAULT_FRAME_STRIDE: int = _env_int("FRAME_STRIDE", 3)
+    TORCH_NUM_THREADS: int = _env_clamped_int("TORCH_NUM_THREADS", 1, 1, 8)
+    OPENCV_NUM_THREADS: int = _env_clamped_int("OPENCV_NUM_THREADS", 1, 1, 8)
+    YOLO_IMG_SIZE: int = _env_clamped_int("YOLO_IMG_SIZE", 640, 320, 640)
     YOLO_MODEL_PATH: str = os.getenv(
         "YOLO_MODEL_PATH",
         os.path.join(REPO_ROOT, "AI", "models", "yolov8n.pt"),

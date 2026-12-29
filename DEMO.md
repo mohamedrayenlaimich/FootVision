@@ -2,8 +2,8 @@
 
 This is the proven, low-resource demo path for an 8 GB CPU-only machine. It uses a short clip,
 `yolov8n`, frame stride 3, and current server-side defaults of 20 MB / 30 s. No model training,
-GPU, or external video download is required. For the prepared free hosted path, see
-[DEPLOY.md](DEPLOY.md).
+GPU, or external video download is required. For the prepared Render Free + Vercel hosted path,
+see [DEPLOY.md](DEPLOY.md).
 
 ## Measured result
 
@@ -37,7 +37,8 @@ clip is valid under both.
 ### After the run
 
 - `pytest -q` at Phase 2: **49 passed**, 1 Starlette/httpx deprecation warning. After Phase 5 deploy
-  safeguards were added, the suite is **56 passed** (same single warning).
+  safeguards were added, the suite was **56 passed**; after Phase 6 Render Free preparation it is
+  **67 passed** (same single warning).
 - `npm run build` in `FrontEnd`: succeeded (Next.js 16.3.7, webpack). The host's native SWC
   `.node` binary fails to load, so Next falls back to WASM; the build completes normally.
 - Frontend smoke check: `next start` served `http://127.0.0.1:3000/` with 200; headless Chrome
@@ -52,8 +53,8 @@ clip is valid under both.
 
 ## Clip requirements
 
-- 20-30 s, 720p or lower, H.264 MP4 is ideal for this demo (10-20 s is safer on the hosted free
-  CPU Space with its 180 s job timeout).
+- 20-30 s, 720p or lower, H.264 MP4 is ideal for this demo (10-20 s is safer on the Render Free
+  backend with its 180 s job timeout and 512 MB RAM limit).
 - Upload limit: **20 MB** and **30 s** by default (`MAX_UPLOAD_SIZE_MB`,
   `MAX_VIDEO_DURATION_SECONDS`; override in `BackEnd/.env` for local experiments).
 - Use your own short football clip, or trim an existing local sample. Do not commit clips;

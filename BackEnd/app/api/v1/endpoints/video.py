@@ -1,3 +1,4 @@
+import gc
 import json
 import logging
 import math
@@ -30,6 +31,19 @@ processing_jobs = {}
 
 # Public-demo safeguards: one active job at a time and per-client sliding-window rate limit.
 ACTIVE_JOB_STATUSES = {"uploaded", "processing"}
+TERMINAL_JOB_STATUSES = {"completed", "failed"}
+OOM_ERROR_MARKERS = (
+    "out of memory",
+    "cannot allocate memory",
+    "can't allocate memory",
+    "not enough memory",
+    "defaultcpuallocator",
+    "bad_alloc",
+)
+OOM_ERROR_MESSAGE = (
+    "Video analysis ran out of memory on the 512 MB free demo instance. "
+    "Try a shorter clip (10-20 seconds), a higher frame stride, or a lower YOLO_IMG_SIZE (for example 480)."
+)
 _job_state_lock = Lock()
 _rate_limit_lock = Lock()
 _rate_limit_events: dict[str, deque[float]] = {}
@@ -114,6 +128,100 @@ def _active_job_ids_locked() -> list[str]:
     ]
 
 
+def _is_oom_error(err: BaseException) -> bool:
+    if isinstance(err, MemoryError):
+        return True
+    if "outofmemory" in type(err).__name__.lower():
+        return True
+    message = str(err).lower()
+    return any(marker in message for marker in OOM_ERROR_MARKERS)
+
+
+def _processed_artifact_paths(video_id: str) -> list[str]:
+    safe_id = Path(video_id).name
+    output_base = os.path.join(settings.PROCESSED_DIR, f"annotated_{safe_id}")
+    return [
+        f"{output_base}.mp4",
+        f"{output_base}.avi",
+        f"{output_base}_web.mp4",
+        os.path.join(settings.PROCESSED_DIR, f"tracking_{safe_id}.json"),
+    ]
+
+
+def _job_artifact_paths(video_id: str, job: Optional[dict] = None) -> list[str]:
+    paths = _processed_artifact_paths(video_id)
+    if job:
+        for key in ("file_path", "output_video_path", "output_telemetry_path"):
+            if job.get(key):
+                paths.append(job[key])
+    safe_id = Path(video_id).name
+    prefix = f"{safe_id}_"
+    if os.path.isdir(settings.UPLOAD_DIR):
+        try:
+            for name in os.listdir(settings.UPLOAD_DIR):
+                if name.startswith(prefix):
+                    paths.append(os.path.join(settings.UPLOAD_DIR, name))
+        except OSError as err:
+            logger.warning(f"Could not scan upload directory for {safe_id}: {err}")
+    unique_paths = []
+    seen = set()
+    for path in paths:
+        absolute_path = os.path.abspath(path)
+        if absolute_path not in seen:
+            seen.add(absolute_path)
+            unique_paths.append(absolute_path)
+    return unique_paths
+
+
+def _cleanup_job_artifacts(video_id: str, job: Optional[dict] = None) -> None:
+    for path in _job_artifact_paths(video_id, job):
+        if os.path.isfile(path):
+            try:
+                os.remove(path)
+            except OSError as err:
+                logger.warning(f"Could not remove job artifact {path}: {err}")
+
+
+def _job_finished_at(job: dict) -> Optional[float]:
+    value = job.get("finished_at", job.get("created_at"))
+    return float(value) if value is not None else None
+
+
+def _prune_finished_jobs_locked(now: Optional[float] = None) -> None:
+    now = monotonic() if now is None else now
+    terminal_ids = [
+        job_id
+        for job_id, job in processing_jobs.items()
+        if job.get("status") in TERMINAL_JOB_STATUSES
+    ]
+    removals: list[str] = []
+
+    for job_id in terminal_ids:
+        finished_at = _job_finished_at(processing_jobs[job_id])
+        if finished_at is not None and now - finished_at >= settings.JOB_RETENTION_SECONDS:
+            removals.append(job_id)
+
+    retained_ids = [job_id for job_id in terminal_ids if job_id not in removals]
+    overflow = len(retained_ids) - settings.MAX_STORED_JOBS
+    if overflow > 0:
+        retained_ids.sort(
+            key=lambda job_id: (
+                _job_finished_at(processing_jobs[job_id]) is None,
+                _job_finished_at(processing_jobs[job_id]) or 0.0,
+            )
+        )
+        removals.extend(retained_ids[:overflow])
+
+    for job_id in dict.fromkeys(removals):
+        job = processing_jobs.pop(job_id, None)
+        _cleanup_job_artifacts(job_id, job)
+
+
+def _prune_finished_jobs() -> None:
+    with _job_state_lock:
+        _prune_finished_jobs_locked()
+
+
 def _busy_error() -> HTTPException:
     return HTTPException(
         status_code=429,
@@ -133,17 +241,24 @@ def _ensure_not_busy() -> None:
 
 def _register_job(request: Request, video_id: str, job_data: dict) -> None:
     """Atomically enforce single-job and rate limits, then record the accepted job."""
+    now = monotonic()
+    job_data.setdefault("created_at", now)
+    job_data["updated_at"] = now
     with _job_state_lock:
         if _active_job_ids_locked():
             raise _busy_error()
         _consume_rate_limit(_client_identifier(request))
         processing_jobs[video_id] = job_data
+        _prune_finished_jobs_locked(now)
 
 
 def get_pipeline() -> VideoAnalysisPipeline:
     global _pipeline
     if _pipeline is None:
-        _pipeline = VideoAnalysisPipeline(process_every_n=settings.DEFAULT_FRAME_STRIDE)
+        _pipeline = VideoAnalysisPipeline(
+            process_every_n=settings.DEFAULT_FRAME_STRIDE,
+            img_size=settings.YOLO_IMG_SIZE,
+        )
     return _pipeline
 
 
@@ -196,6 +311,19 @@ def validate_uploaded_video(file_path: str) -> float:
     return duration
 
 
+def _mark_job_failed(video_id: str, error_message: str, current_stage: str) -> None:
+    job = processing_jobs.get(video_id)
+    if job is not None:
+        job["status"] = "failed"
+        job["error_message"] = error_message
+        job["current_stage"] = current_stage
+        job["finished_at"] = monotonic()
+        job["updated_at"] = job["finished_at"]
+    _cleanup_job_artifacts(video_id, job)
+    _prune_finished_jobs()
+    gc.collect()
+
+
 def run_video_pipeline_job(
     video_id: str,
     file_path: str,
@@ -208,6 +336,8 @@ def run_video_pipeline_job(
     try:
         processing_jobs[video_id]["status"] = "processing"
         processing_jobs[video_id]["current_stage"] = "Multi-Object Tracking & Color Classification"
+        processing_jobs[video_id]["started_at"] = monotonic()
+        processing_jobs[video_id]["updated_at"] = processing_jobs[video_id]["started_at"]
 
         output_video_path = os.path.join(settings.PROCESSED_DIR, f"annotated_{video_id}.mp4")
         output_telemetry_path = os.path.join(settings.PROCESSED_DIR, f"tracking_{video_id}.json")
@@ -221,6 +351,7 @@ def run_video_pipeline_job(
             job = processing_jobs.get(video_id)
             if job:
                 job.update(data)
+                job["updated_at"] = monotonic()
                 job["processed_video_url"] = f"/api/v1/video/stream/{video_id}"
                 job["original_video_url"] = f"/api/v1/video/original/{video_id}"
                 job["download_url"] = f"/api/v1/video/download/{video_id}"
@@ -251,24 +382,24 @@ def run_video_pipeline_job(
         processing_jobs[video_id]["original_video_url"] = f"/api/v1/video/original/{video_id}"
         processing_jobs[video_id]["download_url"] = f"/api/v1/video/download/{video_id}"
         processing_jobs[video_id]["telemetry_url"] = f"/api/v1/video/tracking/{video_id}"
+        processing_jobs[video_id]["finished_at"] = monotonic()
+        processing_jobs[video_id]["updated_at"] = processing_jobs[video_id]["finished_at"]
 
         logger.info(f"Video job {video_id} completed successfully.")
+        _prune_finished_jobs()
+        gc.collect()
 
     except TimeoutError as err:
         logger.warning(f"Video job {video_id} timed out: {err}")
-        job = processing_jobs.get(video_id)
-        if job is not None:
-            job["status"] = "failed"
-            job["error_message"] = str(err)
-            job["current_stage"] = "Timed Out"
+        _mark_job_failed(video_id, str(err), "Timed Out")
 
     except Exception as err:
-        logger.exception(f"Error in video pipeline job {video_id}: {err}")
-        job = processing_jobs.get(video_id)
-        if job is not None:
-            job["status"] = "failed"
-            job["error_message"] = str(err)
-            job["current_stage"] = "Failed"
+        if _is_oom_error(err):
+            logger.warning(f"Video job {video_id} ran out of memory: {err}")
+            _mark_job_failed(video_id, OOM_ERROR_MESSAGE, "Out of Memory")
+        else:
+            logger.exception(f"Error in video pipeline job {video_id}: {err}")
+            _mark_job_failed(video_id, str(err), "Failed")
 
 
 @router.post("/upload", response_model=VideoUploadResponse, summary="Upload match video for AI visual tracking")
