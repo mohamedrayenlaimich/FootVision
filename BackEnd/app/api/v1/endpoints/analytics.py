@@ -1,36 +1,50 @@
+import json
+import os
+import re
+
 from fastapi import APIRouter, HTTPException
-from app.schemas.analytics import MatchAnalyticsResponse
+
 from app.api.v1.endpoints.video import processing_jobs
+from app.core.config import settings
+from app.schemas.analytics import MatchAnalyticsResponse
+from app.services.telemetry_analytics import compute_telemetry_analytics
 
 router = APIRouter()
+
+_SAFE_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
 @router.get(
     "/match/{video_id}",
     response_model=MatchAnalyticsResponse,
-    summary="Get tracking summary for a processed video",
+    summary="Get honest telemetry-only tracking analytics for a processed video",
 )
 def get_match_analytics(video_id: str):
-    if video_id not in processing_jobs:
+    if not _SAFE_VIDEO_ID.fullmatch(video_id):
         raise HTTPException(
             status_code=404,
-            detail="Analytics data unavailable for this video ID. Please upload a match video first.",
+            detail="Analytics data unavailable for this video ID.",
         )
 
-    job = processing_jobs[video_id]
-    if job.get("status") != "completed":
+    job = processing_jobs.get(video_id)
+    if job is not None and job.get("status") != "completed":
         raise HTTPException(
             status_code=400,
             detail=f"Video processing is currently '{job.get('status')}'. Summary will be available once processing completes.",
         )
 
-    return MatchAnalyticsResponse(
-        video_id=video_id,
-        status="completed",
-        duration_seconds=float(job.get("duration_seconds") or 0.0),
-        total_detected_players=int(job.get("total_detected_players") or 0),
-        team_a_players_count=int(job.get("team_a_players_count") or 0),
-        team_b_players_count=int(job.get("team_b_players_count") or 0),
-        referee_detected=bool(job.get("referee_detected", False)),
-        ball_visibility_percentage=float(job.get("ball_visibility_percentage") or 0.0),
-    )
+    telemetry_file = os.path.join(settings.PROCESSED_DIR, f"tracking_{video_id}.json")
+    if not os.path.isfile(telemetry_file):
+        raise HTTPException(
+            status_code=404,
+            detail="Analytics data unavailable for this video ID. Tracking telemetry was not found.",
+        )
+
+    try:
+        with open(telemetry_file, "r", encoding="utf-8") as f:
+            telemetry = json.load(f)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Stored tracking telemetry could not be read.") from exc
+
+    analytics = compute_telemetry_analytics(telemetry, video_id=video_id)
+    return MatchAnalyticsResponse(**analytics)

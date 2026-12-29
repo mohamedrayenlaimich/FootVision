@@ -53,6 +53,43 @@ interface TelemetryData {
   }>;
 }
 
+interface TrackAnalytics {
+  track_id: number;
+  team: string;
+  samples: number;
+  first_seen_seconds: number;
+  last_seen_seconds: number;
+  duration_seconds: number;
+  avg_image_position_px: {
+    x: number | null;
+    y: number | null;
+  };
+  referee_samples: number;
+  team_label_variants: number;
+}
+
+interface TelemetryAnalytics {
+  video_id: string;
+  status: string;
+  duration_seconds: number;
+  telemetry_samples: number;
+  video_width_px?: number | null;
+  video_height_px?: number | null;
+  unique_tracks: number;
+  team_track_counts: Record<string, number>;
+  tracks_with_team_label_changes: number;
+  referee_detected: boolean;
+  referee_flagged_tracks: number;
+  ball_detected_samples: number;
+  ball_visibility_percentage: number;
+  image_coordinate_system: string;
+  track_duration_basis: string;
+  ball_visibility_basis: string;
+  tracks: TrackAnalytics[];
+  note: string;
+  limitations: string[];
+}
+
 export default function VideoProcessor() {
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [progress, setProgress] = useState<number>(0);
@@ -61,6 +98,7 @@ export default function VideoProcessor() {
   const [error, setError] = useState<string | null>(null);
   const [jobStatus, setJobStatus] = useState<VideoStatus | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryData | null>(null);
+  const [analytics, setAnalytics] = useState<TelemetryAnalytics | null>(null);
 
   // Playback & view states
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -129,6 +167,14 @@ export default function VideoProcessor() {
                 if (tel) setTelemetry(tel);
               })
               .catch(() => {});
+
+            // Fetch honest telemetry-only analytics
+            fetch(`${API_BASE_URL}/analytics/match/${videoId}`)
+              .then((r) => (r.ok ? r.json() : null))
+              .then((data) => {
+                if (data) setAnalytics(data);
+              })
+              .catch(() => {});
           } else if (data.status === "failed") {
             if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
             setIsProcessing(false);
@@ -146,6 +192,8 @@ export default function VideoProcessor() {
     setProgress(3);
     setCurrentStep(0);
     setError(null);
+    setAnalytics(null);
+    setTelemetry(null);
     setStatusMessage(`Uploading ${file.name}...`);
 
     try {
@@ -180,6 +228,8 @@ export default function VideoProcessor() {
     setProgress(5);
     setCurrentStep(0);
     setError(null);
+    setAnalytics(null);
+    setTelemetry(null);
     setStatusMessage("Ingesting project sample video (Data/raw/test.mp4)...");
 
     try {
@@ -618,51 +668,57 @@ export default function VideoProcessor() {
           {/* ── LIVE TRACKING METRICS CARDS ──────────────────────────── */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="glass-panel p-4 rounded-2xl border border-white/[0.06] flex flex-col gap-1">
-              <span className="text-[11px] text-slate-400 font-medium">Total Unique Players</span>
+              <span className="text-[11px] text-slate-400 font-medium">Unique Track IDs</span>
               <span className="text-2xl font-black text-slate-100">
-                {jobStatus.total_detected_players ?? "—"}
+                {analytics?.unique_tracks ?? jobStatus.total_detected_players ?? "—"}
               </span>
-              <span className="text-[10px] text-slate-500">ByteTrack Associated IDs</span>
+              <span className="text-[10px] text-slate-500">ByteTrack IDs, not squad size</span>
             </div>
 
             <div className="glass-panel p-4 rounded-2xl border border-blue-500/20 flex flex-col gap-1">
-              <span className="text-[11px] text-blue-300 font-medium">Team A Players (Blue)</span>
+              <span className="text-[11px] text-blue-300 font-medium">Team A Track IDs</span>
               <span className="text-2xl font-black text-blue-400">
-                {jobStatus.team_a_players_count ?? "—"}
+                {analytics ? (analytics.team_track_counts["Team A"] ?? 0) : (jobStatus.team_a_players_count ?? "—")}
               </span>
-              <span className="text-[10px] text-slate-500">Torso HSV Clustered</span>
+              <span className="text-[10px] text-slate-500">Majority team label per track</span>
             </div>
 
             <div className="glass-panel p-4 rounded-2xl border border-red-500/20 flex flex-col gap-1">
-              <span className="text-[11px] text-red-300 font-medium">Team B Players (Red)</span>
+              <span className="text-[11px] text-red-300 font-medium">Team B Track IDs</span>
               <span className="text-2xl font-black text-red-400">
-                {jobStatus.team_b_players_count ?? "—"}
+                {analytics ? (analytics.team_track_counts["Team B"] ?? 0) : (jobStatus.team_b_players_count ?? "—")}
               </span>
-              <span className="text-[10px] text-slate-500">Torso HSV Clustered</span>
+              <span className="text-[10px] text-slate-500">Majority team label per track</span>
             </div>
 
             <div className="glass-panel p-4 rounded-2xl border border-yellow-500/20 flex flex-col gap-1">
-              <span className="text-[11px] text-yellow-300 font-medium">Referee Detections</span>
+              <span className="text-[11px] text-yellow-300 font-medium">Referee Flagged Tracks</span>
               <span className="text-2xl font-black text-yellow-400">
-                {jobStatus.referee_detected ? "Identified" : "Not Found"}
+                {analytics
+                  ? analytics.referee_flagged_tracks
+                  : (jobStatus.referee_detected ? "Identified" : "Not Found")}
               </span>
-              <span className="text-[10px] text-slate-500">Contextual Kit Analysis</span>
+              <span className="text-[10px] text-slate-500">
+                {analytics ? `${analytics.team_track_counts["REFEREE"] ?? 0} majority referee` : "Contextual kit analysis"}
+              </span>
             </div>
           </div>
 
-          {/* Ball & Precision Info Banner */}
+          {/* Ball detection rate banner */}
           <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 text-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center font-bold">
                 ⚽
               </div>
               <div>
-                <span className="font-bold text-slate-200">Ball Tracking Reliability: </span>
+                <span className="font-bold text-slate-200">Ball detection rate (telemetry): </span>
                 <span className="text-emerald-400 font-bold">
-                  {jobStatus.ball_visibility_percentage ?? 0}% frames tracked
+                  {analytics?.ball_visibility_percentage ?? jobStatus.ball_visibility_percentage ?? 0}% of sampled frames
                 </span>
                 <p className="text-[11px] text-slate-400">
-                  Kalman filter smoothing applied during occlusions. Detections missing in tight scrambles are left unassigned.
+                  {analytics
+                    ? `Detected on ${analytics.ball_detected_samples} of ${analytics.telemetry_samples} telemetry-sampled frames (COCO "sports ball").`
+                    : "Computed from telemetry-sampled frames only; COCO \"sports ball\" detection is weak at 720p and under occlusion."}
                 </p>
               </div>
             </div>
@@ -675,6 +731,161 @@ export default function VideoProcessor() {
               {showTelemetryTable ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
             </button>
           </div>
+
+          {/* Honest telemetry-only analytics */}
+          {analytics && (
+            <div id="telemetry-analytics" className="flex flex-col gap-4">
+              <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-black text-slate-100 flex items-center gap-2">
+                    <Activity className="w-4 h-4 text-emerald-400" />
+                    Honest Telemetry Analytics
+                  </h3>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Computed only from saved tracking telemetry (no inference rerun): unique track IDs, team labels,
+                    sampled-frame ball detection, observed track spans, and average bounding-box centers in image pixels.
+                  </p>
+                </div>
+                <span className="text-[10px] font-mono text-slate-500">
+                  {analytics.unique_tracks} tracks · {analytics.telemetry_samples} samples ·{" "}
+                  {analytics.video_width_px && analytics.video_height_px
+                    ? `${analytics.video_width_px}×${analytics.video_height_px} px`
+                    : "size n/a"}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">Unique Track IDs</div>
+                  <div className="text-xl font-black text-slate-100">{analytics.unique_tracks}</div>
+                  <div className="text-[9px] text-slate-500">ByteTrack IDs; not verified players</div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-900/60 border border-blue-500/20">
+                  <div className="text-[10px] text-blue-300">Team A Tracks</div>
+                  <div className="text-xl font-black text-blue-400">{analytics.team_track_counts["Team A"] ?? 0}</div>
+                  <div className="text-[9px] text-slate-500">Majority label; {analytics.tracks_with_team_label_changes} tracks changed label</div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-900/60 border border-red-500/20">
+                  <div className="text-[10px] text-red-300">Team B Tracks</div>
+                  <div className="text-xl font-black text-red-400">{analytics.team_track_counts["Team B"] ?? 0}</div>
+                  <div className="text-[9px] text-slate-500">Majority label; ties alphabetical</div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-900/60 border border-emerald-500/20">
+                  <div className="text-[10px] text-emerald-300">Ball Visibility</div>
+                  <div className="text-xl font-black text-emerald-400">{analytics.ball_visibility_percentage}%</div>
+                  <div className="text-[9px] text-slate-500">
+                    {analytics.ball_detected_samples} / {analytics.telemetry_samples} sampled frames
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 text-[10px] text-slate-400">
+                <span className="px-2.5 py-1 rounded-lg bg-slate-900/70 border border-slate-800">
+                  Referee majority tracks: <strong className="text-yellow-300">{analytics.team_track_counts["REFEREE"] ?? 0}</strong>
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-slate-900/70 border border-slate-800">
+                  Referee flagged on any sample: <strong className="text-yellow-300">{analytics.referee_flagged_tracks}</strong>
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-slate-900/70 border border-slate-800">
+                  Duration: <strong className="text-slate-200">{analytics.duration_seconds}s</strong>
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-slate-900/70 border border-slate-800">
+                  Tracks with team-label changes: <strong className="text-slate-200">{analytics.tracks_with_team_label_changes}</strong>
+                </span>
+              </div>
+
+              <div className="rounded-2xl border border-amber-500/30 bg-amber-500/[0.06] p-4">
+                <div className="flex items-center gap-2 text-xs font-bold text-amber-300 mb-2">
+                  <AlertCircle className="w-4 h-4" />
+                  Limitations — read before interpreting these numbers
+                </div>
+                <ul className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[11px] text-amber-100/80 leading-relaxed">
+                  <li>
+                    <strong className="text-amber-200">ID switching:</strong> ByteTrack IDs can switch, merge, or split.
+                    Unique track counts are not verified players or squad sizes, and team labels can flip between samples
+                    (ties resolved alphabetically).
+                  </li>
+                  <li>
+                    <strong className="text-amber-200">Low ball visibility with COCO:</strong> the COCO{" "}
+                    <code className="text-amber-200">sports ball</code> class misses small or occluded balls at 720p.
+                    The percentage is only frames where telemetry recorded <code className="text-amber-200">ball.detected</code>.
+                  </li>
+                  <li>
+                    <strong className="text-amber-200">No homography:</strong> positions are image pixels (origin
+                    top-left, X right, Y down), not pitch coordinates. No speed, distance, sprint, heatmap, or possession
+                    metrics are computed without camera calibration.
+                  </li>
+                </ul>
+                <p className="text-[10px] text-amber-100/60 mt-3">
+                  Track duration = first-to-last sampled telemetry span, not continuous presence. {analytics.track_duration_basis}
+                </p>
+              </div>
+
+              <div className="bg-slate-950 rounded-2xl border border-slate-800 p-4">
+                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 mb-3">
+                  <span className="text-xs font-bold text-slate-300">Per-Track Image-Space Analytics</span>
+                  <span className="text-[10px] text-slate-500">
+                    Avg image position = mean bbox center in pixels (origin top-left). {analytics.video_width_px ?? "?"}×
+                    {analytics.video_height_px ?? "?"} px frame.
+                  </span>
+                </div>
+                <div className="max-h-96 overflow-auto rounded-xl border border-slate-900">
+                  <table className="w-full min-w-[760px] text-left text-[11px] font-mono">
+                    <thead className="sticky top-0 bg-slate-900 text-slate-400">
+                      <tr>
+                        <th className="px-2 py-2">Track</th>
+                        <th className="px-2 py-2">Majority team</th>
+                        <th className="px-2 py-2">Samples</th>
+                        <th className="px-2 py-2">First seen (s)</th>
+                        <th className="px-2 py-2">Last seen (s)</th>
+                        <th className="px-2 py-2">Duration (s)</th>
+                        <th className="px-2 py-2">Avg image X (px)</th>
+                        <th className="px-2 py-2">Avg image Y (px)</th>
+                        <th className="px-2 py-2">Label variants</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-900 text-slate-300">
+                      {analytics.tracks.map((track) => (
+                        <tr key={track.track_id} className="hover:bg-slate-900/60">
+                          <td className="px-2 py-1.5">#{track.track_id}</td>
+                          <td className="px-2 py-1.5">
+                            <span
+                              className={
+                                track.team === "Team A"
+                                  ? "text-blue-400"
+                                  : track.team === "Team B"
+                                  ? "text-red-400"
+                                  : track.team === "REFEREE"
+                                  ? "text-yellow-400"
+                                  : "text-slate-400"
+                              }
+                            >
+                              {track.team}
+                            </span>
+                          </td>
+                          <td className="px-2 py-1.5">{track.samples}</td>
+                          <td className="px-2 py-1.5">{track.first_seen_seconds.toFixed(1)}</td>
+                          <td className="px-2 py-1.5">{track.last_seen_seconds.toFixed(1)}</td>
+                          <td className="px-2 py-1.5">{track.duration_seconds.toFixed(1)}</td>
+                          <td className="px-2 py-1.5">
+                            {track.avg_image_position_px.x !== null ? track.avg_image_position_px.x.toFixed(1) : "—"}
+                          </td>
+                          <td className="px-2 py-1.5">
+                            {track.avg_image_position_px.y !== null ? track.avg_image_position_px.y.toFixed(1) : "—"}
+                          </td>
+                          <td className="px-2 py-1.5">{track.team_label_variants}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="text-[10px] text-slate-500 mt-2">
+                  {analytics.tracks.length} tracks. Image coordinates only — no pitch calibration, speed, distance,
+                  heatmap, or possession is derived from these positions.
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* ── EXPANDABLE PER-FRAME TELEMETRY TABLE ─────────────────── */}
           {showTelemetryTable && telemetry && (
@@ -727,6 +938,7 @@ export default function VideoProcessor() {
               onClick={() => {
                 setJobStatus(null);
                 setTelemetry(null);
+                setAnalytics(null);
                 setIsProcessing(false);
                 setProgress(0);
                 setStatusMessage("");
