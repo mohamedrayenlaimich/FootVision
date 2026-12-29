@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { Sparkles, Trophy, Target, RefreshCw, AlertCircle, Calendar, ArrowRight, Activity, Percent } from "lucide-react";
 import { fetchFixtures, FixtureItem } from "@/lib/api/football";
+import { API_BASE_URL } from "@/lib/api/config";
 
 interface LikelyScore {
   score: string;
@@ -60,7 +61,7 @@ export default function PredictionPanel() {
     setIsPredicting(true);
     setError(null);
     try {
-      const res = await fetch("http://localhost:8000/api/v1/prediction/predict", {
+      const res = await fetch(`${API_BASE_URL}/prediction/predict`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ home_team: home, away_team: away }),

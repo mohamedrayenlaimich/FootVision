@@ -16,14 +16,14 @@ Supported queries (via `task_type` input param):
 """
 
 import logging
-import os
 from typing import Any, Dict, List, Optional
 
 import httpx
 
+from app.core.config import settings
+
 logger = logging.getLogger(__name__)
 
-APIFY_TOKEN = os.getenv("APIFY_API_TOKEN", "")
 ACTOR_ID = "crawloop~fotmob-scraper"
 SYNC_URL = f"https://api.apify.com/v2/acts/{ACTOR_ID}/run-sync-get-dataset-items"
 
@@ -35,7 +35,7 @@ class ApifyFotMobService:
     """Wrapper around the Apify FotMob scraper actor."""
 
     def __init__(self):
-        self.token = APIFY_TOKEN
+        self.token = settings.APIFY_API_TOKEN
 
     def _is_configured(self) -> bool:
         return bool(self.token) and self.token not in ("", "your_apify_token_here")

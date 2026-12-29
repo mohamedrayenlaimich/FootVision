@@ -29,17 +29,26 @@ Thumbs.db
 .pytest_cache/
 .mypy_cache/
 
-# Videos
+# Videos / sample clips
 *.mp4
 *.avi
 *.mov
 *.mkv
 *.webm
+Data/raw/
+Data/uploads/
+Data/processed/annotated_*
+Data/processed/tracked_*
 
-# AI models
+# AI model weights (download with AI/models/setup_model.py)
 *.pt
 *.pth
 *.onnx
+AI/models/*.pt
+
+# Generated backend uploads and analysis outputs
+BackEnd/Data/
+Data/processed/tracking_*.json
 
 # Logs
 *.log

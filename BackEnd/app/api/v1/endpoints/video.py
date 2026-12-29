@@ -1,11 +1,13 @@
 import json
 import logging
 import os
+import re
 import shutil
 import uuid
 from pathlib import Path
 from typing import Optional
 
+import cv2
 from fastapi import APIRouter, UploadFile, File, HTTPException, BackgroundTasks, Query
 from fastapi.responses import FileResponse
 
@@ -17,6 +19,8 @@ logger = logging.getLogger("footvision.video_api")
 
 router = APIRouter()
 
+ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv"}
+
 # In-memory status store for video analysis jobs
 processing_jobs = {}
 
@@ -27,11 +31,65 @@ _pipeline: Optional[VideoAnalysisPipeline] = None
 def get_pipeline() -> VideoAnalysisPipeline:
     global _pipeline
     if _pipeline is None:
-        _pipeline = VideoAnalysisPipeline(process_every_n=1)
+        _pipeline = VideoAnalysisPipeline(process_every_n=settings.DEFAULT_FRAME_STRIDE)
     return _pipeline
 
 
-def run_video_pipeline_job(video_id: str, file_path: str, max_frames: Optional[int] = None, process_every_n: int = 1):
+def sanitize_filename(filename: Optional[str]) -> str:
+    """Return a safe basename (no path components, limited charset/length)."""
+    base = Path(filename or "").name
+    ext = Path(base).suffix.lower()
+    stem = Path(base).stem
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._-")
+    if not stem:
+        stem = "video"
+    return f"{stem[:80]}{ext}"
+
+
+def inspect_video_duration_seconds(file_path: str) -> Optional[float]:
+    """Return video duration in seconds, or None if the file is not a readable video."""
+    cap = cv2.VideoCapture(file_path)
+    try:
+        if not cap.isOpened():
+            return None
+        width = cap.get(cv2.CAP_PROP_FRAME_WIDTH)
+        height = cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
+        if width <= 0 or height <= 0:
+            return None
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        frame_count = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+        if fps and fps > 0 and frame_count and frame_count > 0:
+            return float(frame_count) / float(fps)
+        return 0.0
+    finally:
+        cap.release()
+
+
+def validate_uploaded_video(file_path: str) -> float:
+    """Validate that the upload is a readable video within the duration cap."""
+    duration = inspect_video_duration_seconds(file_path)
+    if duration is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid video file. The uploaded file is not a readable video.",
+        )
+    if duration > settings.MAX_VIDEO_DURATION_SECONDS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Video is too long ({duration:.1f}s). Maximum allowed duration is "
+                f"{settings.MAX_VIDEO_DURATION_SECONDS} seconds."
+            ),
+        )
+    return duration
+
+
+def run_video_pipeline_job(
+    video_id: str,
+    file_path: str,
+    max_frames: Optional[int] = None,
+    process_every_n: Optional[int] = None,
+):
     """
     Background worker that runs the computer vision tracking & analysis pipeline.
     """
@@ -42,8 +100,9 @@ def run_video_pipeline_job(video_id: str, file_path: str, max_frames: Optional[i
         output_video_path = os.path.join(settings.PROCESSED_DIR, f"annotated_{video_id}.mp4")
         output_telemetry_path = os.path.join(settings.PROCESSED_DIR, f"tracking_{video_id}.json")
 
+        stride = process_every_n if process_every_n is not None else settings.DEFAULT_FRAME_STRIDE
         pipeline = get_pipeline()
-        pipeline.process_every_n = max(1, process_every_n)
+        pipeline.process_every_n = max(1, stride)
 
         def on_progress(data: dict):
             # Update in-memory job status with live pipeline metrics
@@ -94,24 +153,52 @@ async def upload_video(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     max_frames: Optional[int] = Query(None, description="Optional limit of frames to process for quick preview"),
-    process_every_n: int = Query(1, ge=1, le=5, description="Inference frame stride (1=every frame, 2=CPU speedup)"),
+    process_every_n: Optional[int] = Query(
+        None,
+        ge=1,
+        le=10,
+        description="Inference frame stride (1=every frame, 2=CPU default speedup)",
+    ),
 ):
-    if not file.filename.lower().endswith(('.mp4', '.avi', '.mov', '.mkv')):
-        raise HTTPException(status_code=400, detail="Invalid video format. Supported: MP4, AVI, MOV, MKV")
+    display_filename = sanitize_filename(file.filename)
+    extension = Path(display_filename).suffix.lower()
+    if extension not in ALLOWED_VIDEO_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid video format. Supported: MP4, AVI, MOV, MKV",
+        )
 
     video_id = str(uuid.uuid4())
-    safe_filename = f"{video_id}_{file.filename}"
+    safe_filename = f"{video_id}_{display_filename}"
     file_path = os.path.join(settings.UPLOAD_DIR, safe_filename)
+    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    file_size = 0
 
     try:
-        contents = await file.read()
-        file_size = len(contents)
         with open(file_path, "wb") as f:
-            f.write(contents)
+            while True:
+                chunk = await file.read(settings.UPLOAD_CHUNK_SIZE)
+                if not chunk:
+                    break
+                file_size += len(chunk)
+                if file_size > max_bytes:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=(
+                            f"File too large. Maximum allowed size is "
+                            f"{settings.MAX_UPLOAD_SIZE_MB} MB."
+                        ),
+                    )
+                f.write(chunk)
+
+        if file_size == 0:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+        validate_uploaded_video(file_path)
 
         processing_jobs[video_id] = {
             "video_id": video_id,
-            "filename": file.filename,
+            "filename": display_filename,
             "status": "uploaded",
             "current_stage": "Video Ingestion & Validation",
             "progress_percentage": 0.0,
@@ -132,12 +219,18 @@ async def upload_video(
 
         return VideoUploadResponse(
             video_id=video_id,
-            filename=file.filename,
+            filename=display_filename,
             status="uploaded",
             message="Video uploaded successfully. AI Computer Vision tracking initiated in background.",
             file_size_bytes=file_size,
         )
+    except HTTPException:
+        if os.path.exists(file_path):
+            os.remove(file_path)
+        raise
     except Exception as e:
+        if os.path.exists(file_path):
+            os.remove(file_path)
         raise HTTPException(status_code=500, detail=f"Failed to process video upload: {str(e)}")
 
 
@@ -145,7 +238,7 @@ async def upload_video(
 def process_sample_video(
     background_tasks: BackgroundTasks,
     max_frames: Optional[int] = Query(150, description="Number of frames to process (default 150 for quick demo)"),
-    process_every_n: int = Query(1, ge=1, le=5),
+    process_every_n: Optional[int] = Query(None, ge=1, le=10),
 ):
     """
     Convenience endpoint: process Data/raw/test.mp4 directly without uploading.

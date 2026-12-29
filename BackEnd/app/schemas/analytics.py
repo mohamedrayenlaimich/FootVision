@@ -1,30 +1,22 @@
 from pydantic import BaseModel
-from typing import List, Optional
 
-class PlayerMetric(BaseModel):
-    track_id: int
-    team: Optional[str] = "unknown"
-    jersey_number: Optional[int] = None
-    player_name: Optional[str] = None
-    distance_covered_meters: float
-    max_speed_kmh: float
-    sprint_count: int
-    average_pitch_x: float
-    average_pitch_y: float
-
-class TeamMetric(BaseModel):
-    team_name: str
-    possession_percentage: float
-    total_distance_km: float
-    sprints: int
-    tactical_width_m: float
-    tactical_depth_m: float
 
 class MatchAnalyticsResponse(BaseModel):
+    """Honest tracking summary for a processed video.
+
+    Distance, speed, sprint and heatmap metrics require pitch homography /
+    calibration and are intentionally not computed or returned here.
+    """
+
     video_id: str
-    match_duration_seconds: float
-    fps: float
-    total_detected_players: int
-    players: List[PlayerMetric]
-    team_a_stats: TeamMetric
-    team_b_stats: TeamMetric
+    status: str = "completed"
+    duration_seconds: float = 0.0
+    total_detected_players: int = 0
+    team_a_players_count: int = 0
+    team_b_players_count: int = 0
+    referee_detected: bool = False
+    ball_visibility_percentage: float = 0.0
+    note: str = (
+        "Tracking counts only. Distance, speed, sprint and heatmap metrics "
+        "require homography/calibration and are not computed."
+    )

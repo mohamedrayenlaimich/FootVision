@@ -5,7 +5,9 @@ import shutil
 from ultralytics import YOLO
 
 # -- Configuration ------------------------------------------------------------
-MODEL_NAME = "yolov8s.pt"
+# Default CPU demo model. Ultralytics YOLO and its pretrained weights are
+# licensed under AGPL-3.0; review the license before commercial use.
+MODEL_NAME = "yolov8n.pt"
 MODEL_DIR  = os.path.dirname(os.path.abspath(__file__))  # AI/models/
 MODEL_PATH = os.path.join(MODEL_DIR, MODEL_NAME)
 
@@ -20,7 +22,7 @@ if os.path.exists(MODEL_PATH):
     print(f"\n[1/3] Model already exists locally - loading from disk.")
     model = YOLO(MODEL_PATH)
 else:
-    print(f"\n[1/3] Model not found locally - downloading from Ultralytics (~21 MB)...")
+    print(f"\n[1/3] Model not found locally - downloading yolov8n from Ultralytics (~6 MB)...")
     print("      This may take a minute on first run.\n")
     # Ultralytics downloads to the current working directory by default
     model = YOLO(MODEL_NAME)
@@ -55,6 +57,6 @@ print(f"  File size     : {file_size_mb:.1f} MB")
 print(f"  Total classes : {len(model.names)}")
 print(f"  Has 'person'  : {has_person}  <- players will be detected as this class")
 print(f"  Saved at      : {MODEL_PATH}")
-print("\n[3/3] YOLOv8s is ready. Report back to proceed to Step 3.")
+print("\n[3/3] YOLOv8n is ready for CPU demo tracking. Licence: Ultralytics AGPL-3.0.")
 print("=" * 60)
 

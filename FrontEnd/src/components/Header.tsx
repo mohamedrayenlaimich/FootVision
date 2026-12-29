@@ -24,7 +24,7 @@ interface HeaderProps {
 const NAV_TABS = [
   { id: "matches",    label: "Matches",        icon: Trophy },
   { id: "calendar",   label: "Match Calendar", icon: CalendarDays },
-  { id: "analytics", label: "Tactical AI",    icon: BarChart2 },
+  { id: "analytics", label: "Match Analytics", icon: BarChart2 },
   { id: "video",     label: "Video Pipeline", icon: Video },
   { id: "prediction",label: "AI Forecast",    icon: Sparkles },
 ] as const;

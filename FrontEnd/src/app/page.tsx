@@ -8,6 +8,7 @@ import FootballMatchList from "@/components/FootballMatchList";
 import LiveMatchAnalytics from "@/components/LiveMatchAnalytics";
 import MatchCalendar from "@/components/MatchCalendar";
 import { fetchFixtures } from "@/lib/api/football";
+import { API_BASE_URL } from "@/lib/api/config";
 import {
   Trophy, Activity, Zap, Video, Sparkles, ArrowRight,
   BarChart2, Layers, CalendarDays,
@@ -68,7 +69,7 @@ export default function Home() {
 
   const checkApiConnection = async () => {
     try {
-      const res = await fetch("http://localhost:8000/api/v1/health", { method: "GET" });
+      const res = await fetch(`${API_BASE_URL}/health`, { method: "GET" });
       setApiConnected(res.ok);
     } catch {
       setApiConnected(false);
@@ -137,8 +138,8 @@ export default function Home() {
     },
     {
       icon: Zap,
-      label: "AI Predictions Engine",
-      value: "Poisson xG",
+      label: "Match Forecast Model",
+      value: "Poisson demo",
       color: "bg-violet-500/15 text-violet-400 border border-violet-500/20",
       delay: "160ms",
     },
@@ -187,8 +188,8 @@ export default function Home() {
                   <span className="gradient-text-white">Analytics Platform</span>
                 </h2>
                 <p className="text-slate-400 text-sm leading-relaxed max-w-md mb-6">
-                  AI-powered match intelligence combining YOLOv8 computer vision, Poisson xG models, and live football
-                  data — all in one dashboard.
+                  Football match intelligence combining YOLOv8 + ByteTrack video tracking, basic Poisson forecasts,
+                  and live football data — all in one dashboard.
                 </p>
                 <div className="flex flex-wrap items-center gap-3">
                   <button
@@ -222,7 +223,7 @@ export default function Home() {
                     className="flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-700 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-400 transition-all text-xs font-semibold"
                   >
                     <Layers className="w-3.5 h-3.5" />
-                    Tactical Radar
+                    Match Analytics
                   </button>
                 </div>
               </div>
@@ -285,7 +286,7 @@ export default function Home() {
             <span>FootVision AI © 2026 — Computer Vision &amp; Machine Learning Football Analytics</span>
           </div>
           <div className="flex items-center gap-4 text-slate-700">
-            <span>Powered by YOLOv8 · BoT-SORT · Poisson xG</span>
+            <span>Powered by YOLOv8 · ByteTrack · Poisson demo</span>
             <span>·</span>
             <span>API-Football · football-data.org</span>
           </div>

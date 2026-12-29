@@ -85,7 +85,7 @@ from pitch_filter import PitchFilter  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]   # FootVision/
 
-MODEL_PATH   = PROJECT_ROOT / "AI" / "models" / "yolov8s.pt"
+MODEL_PATH   = PROJECT_ROOT / "AI" / "models" / "yolov8n.pt"
 VIDEO_PATH   = PROJECT_ROOT / "Data" / "raw" / "test.mp4"
 OUTPUT_DIR   = PROJECT_ROOT / "Data" / "processed"
 POLYGON_PATH = PROJECT_ROOT / "Data" / "processed" / "pitch_polygon.json"

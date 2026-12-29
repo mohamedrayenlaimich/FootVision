@@ -4,7 +4,7 @@ Script: player_detector.py
 
 PURPOSE
 -------
-Opens a football video, runs YOLOv8s person detection on each frame,
+Opens a football video, runs YOLOv8n person detection on each frame,
 then applies a pitch-region filter (PitchFilter) to remove spectators,
 coaches, and substitutes who are clearly off the pitch.
 
@@ -57,7 +57,7 @@ from pitch_filter import PitchFilter
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-MODEL_PATH   = os.path.join(PROJECT_ROOT, "AI", "models", "yolov8s.pt")
+MODEL_PATH   = os.path.join(PROJECT_ROOT, "AI", "models", "yolov8n.pt")
 VIDEO_PATH   = os.path.join(PROJECT_ROOT, "Data", "raw", "test.mp4")
 
 # Saved pitch polygon (created interactively on first run)
@@ -91,7 +91,7 @@ BOX_THICKNESS      = 2
 # =============================================================================
 
 def load_model(model_path: str) -> YOLO:
-    """Load YOLOv8s from disk.  Raises a clear error if the file is missing."""
+    """Load YOLOv8n from disk.  Raises a clear error if the file is missing."""
     print(f"[FootVision] Loading model: {model_path}")
     assert os.path.exists(model_path), (
         f"❌ Model not found: {model_path}\n"

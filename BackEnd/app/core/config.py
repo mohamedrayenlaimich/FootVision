@@ -23,23 +23,40 @@ class Settings:
 
     # Storage Paths
     BASE_DIR: str = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    REPO_ROOT: str = os.path.dirname(BASE_DIR)
     UPLOAD_DIR: str = os.path.join(BASE_DIR, "Data", "uploads")
     PROCESSED_DIR: str = os.path.join(BASE_DIR, "Data", "processed")
 
+    # Video upload safety limits
+    MAX_UPLOAD_SIZE_MB: int = int(os.getenv("MAX_UPLOAD_SIZE_MB", "200"))
+    MAX_VIDEO_DURATION_SECONDS: int = int(os.getenv("MAX_VIDEO_DURATION_SECONDS", "300"))
+    UPLOAD_CHUNK_SIZE: int = 1024 * 1024
+
+    # Computer vision defaults (CPU-friendly demo)
+    DEFAULT_FRAME_STRIDE: int = int(os.getenv("FRAME_STRIDE", "2"))
+    YOLO_MODEL_PATH: str = os.getenv(
+        "YOLO_MODEL_PATH",
+        os.path.join(REPO_ROOT, "AI", "models", "yolov8n.pt"),
+    )
+
     # Football Data API Settings (football-data.org)
-    # Loaded from BackEnd/.env — NEVER hardcoded here.
+    # Loaded from BackEnd/.env - NEVER hardcoded here.
     FOOTBALL_DATA_API_KEY: str = os.getenv("FOOTBALL_DATA_API_KEY", "")
     FOOTBALL_DATA_BASE_URL: str = os.getenv("FOOTBALL_DATA_BASE_URL", "https://api.football-data.org/v4")
 
     # API-Football (API-Sports) Settings
-    # Loaded from BackEnd/.env — NEVER hardcoded here.
+    # Loaded from BackEnd/.env - NEVER hardcoded here.
     API_FOOTBALL_KEY: str = os.getenv("API_FOOTBALL_KEY", "")
     API_FOOTBALL_BASE_URL: str = os.getenv("API_FOOTBALL_BASE_URL", "https://v3.football.api-sports.io")
 
     # Sportmonks Football API v3 Settings
-    # Loaded from BackEnd/.env
-    SPORTMONKS_API_TOKEN: str = os.getenv("SPORTMONKS_API_TOKEN", "fT3UKE2YFmSNJ4eruJUxBqwo5oTr7wBPs6cBbWEz1pwlFoqqkldn6XKMiXyh")
+    # Loaded from BackEnd/.env - NEVER hardcoded here.
+    SPORTMONKS_API_TOKEN: str = os.getenv("SPORTMONKS_API_TOKEN", "")
     SPORTMONKS_BASE_URL: str = os.getenv("SPORTMONKS_BASE_URL", "https://api.sportmonks.com/v3/football")
+
+    # Apify FotMob Settings
+    # Loaded from env / BackEnd/.env - NEVER hardcoded here.
+    APIFY_API_TOKEN: str = os.getenv("APIFY_API_TOKEN", "")
 
 
 settings = Settings()

@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "FootVision AI - Real-Time Football Analytics & Prediction Platform",
-  description: "AI-powered real-time football match video analytics, player tracking, tactical heatmaps, and match forecasting.",
+  description: "Football match video tracking (YOLO + ByteTrack), team color classification, live match data, and basic match forecasting.",
   icons: {
     icon: "/favicon.ico",
   },

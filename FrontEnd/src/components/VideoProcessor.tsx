@@ -3,9 +3,10 @@
 import React, { useState, useRef, useEffect } from "react";
 import {
   Upload, Play, Pause, CheckCircle2, AlertCircle, Film, Activity,
-  Download, Eye, EyeOff, Sparkles, RefreshCw, Layers, Shield,
-  Radio, Compass, ChevronDown, ChevronUp, Clock, Cpu, Sliders
+  Download, Eye, EyeOff, Sparkles, RefreshCw, Layers, Shield, Radio,
+  Compass, ChevronDown, ChevronUp, Clock, Cpu, Sliders
 } from "lucide-react";
+import { API_BASE_URL } from "@/lib/api/config";
 
 interface VideoStatus {
   video_id: string;
@@ -75,7 +76,7 @@ export default function VideoProcessor() {
   const [showTrails, setShowTrails] = useState<boolean>(true);
 
   // Advanced configuration
-  const [frameStride, setFrameStride] = useState<number>(1);
+  const [frameStride, setFrameStride] = useState<number>(2);
   const [maxFramesOption, setMaxFramesOption] = useState<number>(180); // 180 frames = 6 seconds preview, fast on CPU
   const [showTelemetryTable, setShowTelemetryTable] = useState<boolean>(false);
 
@@ -104,7 +105,7 @@ export default function VideoProcessor() {
 
     pollIntervalRef.current = setInterval(async () => {
       try {
-        const res = await fetch(`http://localhost:8000/api/v1/video/status/${videoId}`);
+        const res = await fetch(`${API_BASE_URL}/video/status/${videoId}`);
         if (res.ok) {
           const data: VideoStatus = await res.json();
           setJobStatus(data);
@@ -122,7 +123,7 @@ export default function VideoProcessor() {
             setStatusMessage("AI Video Tracking Analysis Complete!");
 
             // Fetch structured telemetry data
-            fetch(`http://localhost:8000/api/v1/video/tracking/${videoId}`)
+            fetch(`${API_BASE_URL}/video/tracking/${videoId}`)
               .then((r) => (r.ok ? r.json() : null))
               .then((tel) => {
                 if (tel) setTelemetry(tel);
@@ -155,7 +156,7 @@ export default function VideoProcessor() {
       if (maxFramesOption > 0) queryParams.set("max_frames", String(maxFramesOption));
       queryParams.set("process_every_n", String(frameStride));
 
-      const res = await fetch(`http://localhost:8000/api/v1/video/upload?${queryParams.toString()}`, {
+      const res = await fetch(`${API_BASE_URL}/video/upload?${queryParams.toString()}`, {
         method: "POST",
         body: formData,
       });
@@ -186,7 +187,7 @@ export default function VideoProcessor() {
       if (maxFramesOption > 0) queryParams.set("max_frames", String(maxFramesOption));
       queryParams.set("process_every_n", String(frameStride));
 
-      const res = await fetch(`http://localhost:8000/api/v1/video/process-sample?${queryParams.toString()}`, {
+      const res = await fetch(`${API_BASE_URL}/video/process-sample?${queryParams.toString()}`, {
         method: "POST",
       });
 
@@ -314,7 +315,7 @@ export default function VideoProcessor() {
                 className="bg-slate-800 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1 focus:outline-none focus:border-emerald-500"
               >
                 <option value={1}>Every Frame (1x Full Tracking)</option>
-                <option value={2}>Fast CPU Mode (Every 2nd Frame)</option>
+                <option value={2}>Fast CPU Mode (Every 2nd Frame - Default)</option>
                 <option value={3}>Ultra Fast (Every 3rd Frame)</option>
               </select>
             </div>
@@ -481,7 +482,7 @@ export default function VideoProcessor() {
             <div className="flex items-center gap-3">
               <a
                 id="download-processed-video"
-                href={`http://localhost:8000/api/v1/video/download/${jobStatus.video_id}`}
+                href={`${API_BASE_URL}/video/download/${jobStatus.video_id}`}
                 download={`annotated_${jobStatus.filename || "match.mp4"}`}
                 className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-black text-xs hover:shadow-[0_0_20px_rgba(16,185,129,0.4)] transition-all"
               >
@@ -534,7 +535,7 @@ export default function VideoProcessor() {
                 <video
                   key={`orig-${jobStatus.video_id}`}
                   ref={originalVideoRef}
-                  src={`http://localhost:8000/api/v1/video/original/${jobStatus.video_id}`}
+                  src={`${API_BASE_URL}/video/original/${jobStatus.video_id}`}
                   className="w-full aspect-video object-contain bg-black rounded-xl"
                   controls
                   playsInline
@@ -562,7 +563,7 @@ export default function VideoProcessor() {
                 <video
                   key={`proc-${jobStatus.video_id}`}
                   ref={processedVideoRef}
-                  src={`http://localhost:8000/api/v1/video/stream/${jobStatus.video_id}`}
+                  src={`${API_BASE_URL}/video/stream/${jobStatus.video_id}`}
                   className="w-full aspect-video object-contain bg-black rounded-xl"
                   controls
                   playsInline

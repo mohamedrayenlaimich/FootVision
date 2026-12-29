@@ -36,6 +36,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "AI" / "detection"))
 sys.path.insert(0, str(PROJECT_ROOT / "AI" / "analysis"))
 sys.path.insert(0, str(PROJECT_ROOT / "AI" / "tracking"))
 
+from app.core.config import settings
 from pitch_filter import PitchFilter
 from team_classifier import TeamClassifier
 from referee_detector import RefereeDetector
@@ -111,11 +112,17 @@ class VideoAnalysisPipeline:
         conf_thresh: float = 0.40,
         iou_thresh: float = 0.45,
     ) -> None:
-        self.model_path = model_path or str(PROJECT_ROOT / "AI" / "models" / "yolov8s.pt")
+        self.model_path = model_path or settings.YOLO_MODEL_PATH
         self.polygon_path = polygon_path or str(PROJECT_ROOT / "Data" / "processed" / "pitch_polygon.json")
         self.process_every_n = max(1, process_every_n)
         self.conf_thresh = conf_thresh
         self.iou_thresh = iou_thresh
+
+        if not os.path.exists(self.model_path):
+            raise FileNotFoundError(
+                f"YOLO model not found at {self.model_path}. "
+                "Download it with: python AI/models/setup_model.py"
+            )
 
         logger.info(f"Initializing YOLO model from {self.model_path}")
         self.model = YOLO(self.model_path)
