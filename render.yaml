@@ -7,14 +7,14 @@ services:
     buildCommand: pip install --upgrade pip && pip install -r requirements-deploy.txt && python ../AI/models/setup_model.py
     startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1
     healthCheckPath: /api/v1/health
-    autoDeploy: false
+    autoDeploy: true
     envVars:
       - key: PYTHON_VERSION
         value: "3.11.9"
       - key: PYTHONUNBUFFERED
         value: "1"
       - key: FRONTEND_ORIGIN
-        sync: false
+        value: "https://foot-vision.vercel.app"
       - key: MAX_UPLOAD_SIZE_MB
         value: "20"
       - key: MAX_VIDEO_DURATION_SECONDS
