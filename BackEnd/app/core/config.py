@@ -27,9 +27,9 @@ class Settings:
     UPLOAD_DIR: str = os.path.join(BASE_DIR, "Data", "uploads")
     PROCESSED_DIR: str = os.path.join(BASE_DIR, "Data", "processed")
 
-    # Video upload safety limits
-    MAX_UPLOAD_SIZE_MB: int = int(os.getenv("MAX_UPLOAD_SIZE_MB", "200"))
-    MAX_VIDEO_DURATION_SECONDS: int = int(os.getenv("MAX_VIDEO_DURATION_SECONDS", "300"))
+    # Video upload safety limits (conservative local CPU demo defaults)
+    MAX_UPLOAD_SIZE_MB: int = int(os.getenv("MAX_UPLOAD_SIZE_MB", "50"))
+    MAX_VIDEO_DURATION_SECONDS: int = int(os.getenv("MAX_VIDEO_DURATION_SECONDS", "60"))
     UPLOAD_CHUNK_SIZE: int = 1024 * 1024
 
     # Computer vision defaults (CPU-friendly demo)

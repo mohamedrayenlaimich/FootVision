@@ -1,0 +1,157 @@
+# FootVision Local CPU Demo (Measured)
+
+This is the proven, low-resource demo path for an 8 GB CPU-only machine. It uses a short clip,
+`yolov8n`, frame stride 3, and a server-side upload cap of 50 MB / 60 s. No model training, GPU,
+or external video download is required.
+
+## Measured result
+
+Run on a Windows host with 8 GB RAM, CPU-only PyTorch (`torch 2.14.0+cpu`, CUDA unavailable),
+`yolov8n.pt`, and upload caps `MAX_UPLOAD_SIZE_MB=50`, `MAX_VIDEO_DURATION_SECONDS=60`.
+
+| Item | Measured value |
+| --- | --- |
+| Demo clip | `Data/raw/demo_clip_20s.mp4`, 20.0 s, 720x720, 30 fps, 600 frames, 4,230,822 bytes |
+| Clip source | Existing local `Data/raw/test.mp4` (113 s) trimmed locally to 20 s; both files are gitignored |
+| Upload request | `POST /api/v1/video/upload?process_every_n=3` (no `max_frames` cap) |
+| Upload -> completed (wall) | **85.23 s** |
+| Pipeline processing time | **84.39 s** |
+| Frames | **600 processed / 600 total** |
+| Reporting FPS | **3.3 FPS** inference throughput (200 YOLO inferences, every 3rd frame); **~7.1 rendered frames/s** end-to-end |
+| Unique ByteTrack IDs | **97** |
+| Team A IDs / Team B IDs | **60 / 45** (per-label ID sets; labels can switch on one ID, so this is not a squad count and the sum can exceed 97) |
+| Referee detected | Yes (4 referee track IDs) |
+| Ball visibility | **5.2%** of sampled frames |
+| Telemetry JSON | Valid, 200 sampled frames (357,213 bytes) |
+| Backend peak RSS (process tree) | **382.6 MB** |
+| Minimum system available RAM | **317.7 MB** (host already had other apps open; no RAM abort) |
+| Annotated MP4 | 4,199,784 bytes, 720x720, 30 fps, 600 frames; OpenCV decoded 600/600 frames; ffmpeg full decode returned 0 |
+| Stream / download | `GET /stream/{id}` 200 `video/mp4`; `GET /download/{id}` 200, same 4,199,784 bytes |
+| Analytics | `GET /api/v1/analytics/match/{id}` 200, counts only, explicit note that distance/speed/heatmap are not computed |
+| CORS | `access-control-allow-origin: http://localhost:3000` observed |
+
+### After the run
+
+- `pytest -q`: **45 passed**, 1 Starlette/httpx deprecation warning, 19.90 s.
+- `npm run build` in `FrontEnd`: succeeded (Next.js 16.3.7, webpack). The host's native SWC
+  `.node` binary fails to load, so Next falls back to WASM; the build completes normally.
+- Frontend smoke check: `next start` served `http://127.0.0.1:3000/` with 200; headless Chrome
+  rendered `http://127.0.0.1:3000/#video` and showed the "Match Video Intelligence" heading,
+  upload drop zone, and "Inference Settings"; the built client bundle contains the default API
+  base `http://localhost:8000/api/v1`.
+- The upload -> poll status -> tracking -> analytics -> stream -> download request sequence was
+  executed end-to-end against the live backend (the same sequence `VideoProcessor.tsx` performs).
+  A browser click-through upload was deliberately not repeated, to keep the 20 s demo clip
+  processed once and because free RAM on this host was already tight (the separate headless
+  Chrome render peaked at 551 MB RSS).
+
+## Clip requirements
+
+- 20-30 s, 720p or lower, H.264 MP4 is ideal for this demo.
+- Upload limit: **50 MB** and **60 s** by default (`MAX_UPLOAD_SIZE_MB`,
+  `MAX_VIDEO_DURATION_SECONDS` in `BackEnd/.env`).
+- Use your own short football clip, or trim an existing local sample. Do not commit clips;
+  `Data/raw/` is gitignored.
+- If you only have the 113 s `Data/raw/test.mp4`, trim it first; it exceeds the 60 s upload cap.
+
+## Setup (PowerShell)
+
+From the repository root:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r BackEnd\requirements.txt
+Copy-Item BackEnd\.env.example BackEnd\.env
+Copy-Item FrontEnd\.env.example FrontEnd\.env.local
+.\.venv\Scripts\python.exe AI\models\setup_model.py
+```
+
+`setup_model.py` downloads `AI/models/yolov8n.pt` once (gitignored) and verifies it. Optional
+football-data API keys are not needed for the video demo; leave them blank.
+
+## Run the demo
+
+### 1. Backend
+
+```powershell
+cd BackEnd
+..\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+Check health from another terminal:
+
+```powershell
+curl.exe http://127.0.0.1:8000/api/v1/health
+```
+
+### 2. Frontend
+
+```powershell
+cd FrontEnd
+npm install
+npm run build
+npm run start
+```
+
+If PowerShell blocks `npm.ps1`, use `npm.cmd` (for example `npm.cmd run build`). Open
+`http://localhost:3000/#video`.
+
+To reproduce the measured run in the UI:
+
+1. Set **Processing Mode** to **Ultra Fast (Every 3rd Frame)**.
+2. Set **Sample Duration** to **Complete Video (Full Duration)**. The default 180-frame option
+   is a faster ~6 s preview and will not process the whole 20 s clip.
+3. Click the upload drop zone and choose `Data\raw\demo_clip_20s.mp4`.
+4. Wait through the progress stepper; the page polls `/video/status/{id}` and loads telemetry.
+5. Play the side-by-side original and annotated videos, inspect the tracking cards and telemetry
+   table, and use **Download Annotated MP4**.
+
+### 3. API alternative
+
+From the repository root, with the backend running:
+
+```powershell
+curl.exe -X POST "http://127.0.0.1:8000/api/v1/video/upload?process_every_n=3" -F "file=@Data/raw/demo_clip_20s.mp4"
+```
+
+Copy the returned `video_id`, then poll and fetch results:
+
+```powershell
+curl.exe "http://127.0.0.1:8000/api/v1/video/status/<video_id>"
+curl.exe "http://127.0.0.1:8000/api/v1/video/tracking/<video_id>"
+curl.exe "http://127.0.0.1:8000/api/v1/analytics/match/<video_id>"
+curl.exe -o annotated.mp4 "http://127.0.0.1:8000/api/v1/video/download/<video_id>"
+```
+
+Outputs are written to `BackEnd/Data/processed/annotated_<video_id>.mp4` and
+`tracking_<video_id>.json`; both are gitignored. Delete them and `BackEnd/Data/uploads/` when
+done to reclaim disk space.
+
+## Failure states
+
+The test suite covers these behaviors:
+
+- Unsupported file extension, empty file, or non-video bytes with a `.mp4` extension: rejected.
+- File larger than `MAX_UPLOAD_SIZE_MB`: rejected with 413.
+- Video longer than `MAX_VIDEO_DURATION_SECONDS`: rejected with 400 (for example, the 113 s
+  `Data/raw/test.mp4` with the 60 s default).
+- Missing model weights: `VideoAnalysisPipeline` raises `FileNotFoundError` telling you to run
+  `python AI/models/setup_model.py` (asserted in `Tests/backend/test_video_pipeline.py`).
+- Unknown video id on status/stream/download: 404.
+
+## Known limitations
+
+- Measured speed is slower than real time on this CPU: a 20 s clip took ~85 s (~0.24x real time)
+  with stride 3. Keep clips short and expect longer full-match runs to be impractical on 8 GB.
+- Counts are ByteTrack track-ID counts, not verified squad headcounts. ID switches and per-frame
+  team-label flips can inflate or overlap Team A/B counts.
+- Ball visibility is low (5.2% here) because the ball is small at 720p and COCO's `sports ball`
+  class misses occlusions.
+- No jersey OCR, player Re-ID, homography/calibration, distance, speed, sprint, or heatmap
+  analytics. `/analytics/match/{video_id}` reports this explicitly and returns counts only.
+- Video jobs are in memory only; restarting the backend loses job status (generated files remain
+  on disk).
+- Ultralytics YOLO and its pretrained `yolov8n.pt` weights are AGPL-3.0; review the licence
+  before distribution or network-service use.
+- Local `BackEnd/.env` and git history previously contained exposed keys; rotate any credentials
+  that were ever stored there. This demo does not print or commit secrets.

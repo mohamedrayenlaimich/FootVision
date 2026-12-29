@@ -61,8 +61,8 @@ APIFY_API_TOKEN=
 
 Optional backend settings:
 
-- `MAX_UPLOAD_SIZE_MB` (default `200`)
-- `MAX_VIDEO_DURATION_SECONDS` (default `300`)
+- `MAX_UPLOAD_SIZE_MB` (default `50`)
+- `MAX_VIDEO_DURATION_SECONDS` (default `60`)
 - `FRAME_STRIDE` (default `2`, runs inference every Nth frame for CPU demos)
 - `YOLO_MODEL_PATH` (default `AI/models/yolov8n.pt`)
 
@@ -115,13 +115,18 @@ npm run dev
 Set `NEXT_PUBLIC_API_URL` in `FrontEnd/.env.local` for non-local backends. If unset, the frontend defaults to
 `http://localhost:8000/api/v1` for local development.
 
+### 5. Local CPU demo
+
+See [DEMO.md](DEMO.md) for a measured end-to-end run on an 8 GB CPU-only machine, including clip requirements,
+frontend steps, failure states, and known limitations.
+
 ## Video upload safety
 
 `POST /api/v1/video/upload` enforces:
 
 - Allowed extensions: `.mp4`, `.avi`, `.mov`, `.mkv` (other files are rejected with a clear error)
-- Maximum file size: `MAX_UPLOAD_SIZE_MB` (default 200 MB), streamed to disk in chunks instead of loading into RAM
-- Maximum duration: `MAX_VIDEO_DURATION_SECONDS` (default 300 s), checked by reading video metadata with OpenCV
+- Maximum file size: `MAX_UPLOAD_SIZE_MB` (default 50 MB), streamed to disk in chunks instead of loading into RAM
+- Maximum duration: `MAX_VIDEO_DURATION_SECONDS` (default 60 s), checked by reading video metadata with OpenCV
 - Uploaded files must be readable videos; non-video content with a video extension is rejected
 - Filenames are sanitized and prefixed with a generated UUID
 - Partial uploads are deleted on rejection

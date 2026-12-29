@@ -14,7 +14,7 @@ from team_classifier import TeamClassifier
 from referee_detector import RefereeDetector
 from ball_tracker import BallTracker
 from pitch_filter import PitchFilter
-from app.services.video_analysis_service import StaticAdFilter
+from app.services.video_analysis_service import StaticAdFilter, VideoAnalysisPipeline
 
 client = TestClient(app)
 
@@ -201,3 +201,10 @@ def test_foot_on_grass_filter():
     # Player standing on grass (feet at y2 = 160, surrounded by green grass)
     player_box = (50, 110, 75, 170)
     assert PitchFilter.is_on_grass_surface(frame, player_box) is True
+
+
+def test_missing_model_raises_clear_error(tmp_path):
+    """Missing model weights must fail clearly with the setup command."""
+    missing_model = tmp_path / "yolov8n.pt"
+    with pytest.raises(FileNotFoundError, match="AI/models/setup_model.py"):
+        VideoAnalysisPipeline(model_path=str(missing_model))
