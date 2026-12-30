@@ -18,7 +18,10 @@ import pytest  # noqa: E402
 def _clear_api_football_cache():
     """Prevent the API-Football TTL cache from leaking responses between tests."""
     from app.services.api_football import client as api_client
+    from app.services.matches_aggregator import clear_matches_cache
 
     api_client._CACHE.clear()
+    clear_matches_cache()
     yield
     api_client._CACHE.clear()
+    clear_matches_cache()

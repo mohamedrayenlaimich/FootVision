@@ -96,6 +96,19 @@ class APIFootballFixtureService:
             "fixtures": [],
         }
 
+    async def get_raw_fixtures(self, **params: Any) -> Dict[str, Any]:
+        """
+        Fetch and normalize fixtures directly from API-Football without falling back
+        to another provider. Used by the /matches aggregator.
+        """
+        is_placeholder_key = not self.client.api_key or self.client.api_key == "your_api_football_key_here"
+        if is_placeholder_key:
+            raise APIFootballAuthError("API-Football key is not configured", status_code=401)
+
+        clean_params = {k: v for k, v in params.items() if v is not None}
+        raw_response = await self.client.get("fixtures", params=clean_params)
+        return self._normalize_fixtures(raw_response)
+
     def _convert_football_data_to_fixture(self, item: Dict[str, Any]) -> Dict[str, Any]:
         match_id = item.get("id")
         date_str = item.get("utcDate", "")

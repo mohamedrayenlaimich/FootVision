@@ -15,6 +15,12 @@ services:
         value: "1"
       - key: FRONTEND_ORIGIN
         value: "https://foot-vision.vercel.app"
+      - key: API_FOOTBALL_KEY
+        sync: false
+      - key: FOOTBALL_DATA_API_KEY
+        sync: false
+      - key: SPORTMONKS_API_TOKEN
+        sync: false
       - key: MAX_UPLOAD_SIZE_MB
         value: "20"
       - key: MAX_VIDEO_DURATION_SECONDS
