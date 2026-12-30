@@ -43,6 +43,7 @@ def test_low_ram_defaults_and_img_size_clamp(monkeypatch):
     assert settings.YOLO_IMG_SIZE == 640
     assert settings.JOB_RETENTION_SECONDS == 1800
     assert settings.MAX_STORED_JOBS == 8
+    vas.configure_torch_runtime()
     assert torch.get_num_threads() == 1
 
     monkeypatch.setenv("YOLO_IMG_SIZE", "9999")

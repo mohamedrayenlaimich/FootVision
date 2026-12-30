@@ -10,15 +10,16 @@ from collections import deque
 from pathlib import Path
 from threading import Lock
 from time import monotonic
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
-import cv2
 from fastapi import APIRouter, UploadFile, File, HTTPException, BackgroundTasks, Query, Request
 from fastapi.responses import FileResponse
 
 from app.core.config import settings
 from app.schemas.video import VideoUploadResponse, VideoStatusResponse, VideoTelemetryResponse
-from app.services.video_analysis_service import VideoAnalysisPipeline
+
+if TYPE_CHECKING:
+    from app.services.video_analysis_service import VideoAnalysisPipeline
 
 logger = logging.getLogger("footvision.video_api")
 
@@ -49,7 +50,7 @@ _rate_limit_lock = Lock()
 _rate_limit_events: dict[str, deque[float]] = {}
 
 # Lazy pipeline singleton instance
-_pipeline: Optional[VideoAnalysisPipeline] = None
+_pipeline: Optional["VideoAnalysisPipeline"] = None
 
 
 def _client_identifier(request: Request) -> str:
@@ -252,9 +253,11 @@ def _register_job(request: Request, video_id: str, job_data: dict) -> None:
         _prune_finished_jobs_locked(now)
 
 
-def get_pipeline() -> VideoAnalysisPipeline:
+def get_pipeline() -> "VideoAnalysisPipeline":
     global _pipeline
     if _pipeline is None:
+        from app.services.video_analysis_service import VideoAnalysisPipeline
+
         _pipeline = VideoAnalysisPipeline(
             process_every_n=settings.DEFAULT_FRAME_STRIDE,
             img_size=settings.YOLO_IMG_SIZE,
@@ -275,6 +278,8 @@ def sanitize_filename(filename: Optional[str]) -> str:
 
 def inspect_video_duration_seconds(file_path: str) -> Optional[float]:
     """Return video duration in seconds, or None if the file is not a readable video."""
+    import cv2
+
     cap = cv2.VideoCapture(file_path)
     try:
         if not cap.isOpened():

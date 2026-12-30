@@ -17,10 +17,6 @@ for _thread_env in (
 ):
     os.environ.setdefault(_thread_env, str(settings.TORCH_NUM_THREADS))
 
-import torch
-
-torch.set_num_threads(settings.TORCH_NUM_THREADS)
-
 from app.api.v1.router import api_router
 
 app = FastAPI(

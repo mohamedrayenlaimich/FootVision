@@ -28,7 +28,6 @@ from typing import Dict, List, Optional, Tuple, Callable
 
 import cv2
 import numpy as np
-from ultralytics import YOLO
 
 # Ensure AI packages can be imported
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -44,6 +43,23 @@ from ball_tracker import BallTracker
 from video_annotator import VideoAnnotator
 
 logger = logging.getLogger("footvision.video_analysis")
+
+YOLO = None
+
+
+def configure_torch_runtime() -> None:
+    import torch
+
+    torch.set_num_threads(settings.TORCH_NUM_THREADS)
+
+
+def _load_yolo_class():
+    global YOLO
+    if YOLO is None:
+        from ultralytics import YOLO as UltralyticsYOLO
+
+        YOLO = UltralyticsYOLO
+    return YOLO
 
 
 def _cleanup_output_files(paths: List[str]) -> None:
@@ -137,8 +153,10 @@ class VideoAnalysisPipeline:
                 "Download it with: python AI/models/setup_model.py"
             )
 
+        configure_torch_runtime()
+        yolo_class = _load_yolo_class()
         logger.info(f"Initializing YOLO model from {self.model_path}")
-        self.model = YOLO(self.model_path)
+        self.model = yolo_class(self.model_path)
 
     def process_video(
         self,
