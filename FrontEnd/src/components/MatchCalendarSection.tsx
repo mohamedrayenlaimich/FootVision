@@ -22,6 +22,7 @@ import {
 } from "@/lib/time";
 import { MatchCardSkeleton } from "./MatchCard";
 import { LeagueMatchGroups } from "./LeagueMatchGroups";
+import StaleDataNotice from "./StaleDataNotice";
 
 export default function MatchCalendarSection() {
   const [today, setToday] = useState<string>("");
@@ -30,6 +31,8 @@ export default function MatchCalendarSection() {
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [stale, setStale] = useState<boolean>(false);
+  const [staleReason, setStaleReason] = useState<string | null>(null);
 
   useEffect(() => {
     const now = tunisDateString();
@@ -50,6 +53,8 @@ export default function MatchCalendarSection() {
       try {
         const data = await fetchMatchesCalendar(from, to);
         setWeekMatches(data.matches || []);
+        setStale(Boolean(data.stale));
+        setStaleReason(data.stale_reason ?? null);
         setError(null);
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : "Match calendar is unavailable.");
@@ -231,16 +236,22 @@ export default function MatchCalendarSection() {
           </button>
         </div>
       ) : groups.length === 0 ? (
-        <div className="rounded-xl border border-[#1e2a36] bg-[#0d131a] py-10 px-4 text-center">
-          <p className="text-sm font-semibold text-slate-200">
-            No matches returned for {selectedDate ? formatLongDate(selectedDate) : "this date"}.
-          </p>
-          <p className="text-xs text-slate-400 mt-1">
-            Try another day in the week strip. Empty provider results are shown honestly.
-          </p>
+        <div className="flex flex-col gap-3">
+          <StaleDataNotice stale={stale} reason={staleReason} />
+          <div className="rounded-xl border border-[#1e2a36] bg-[#0d131a] py-10 px-4 text-center">
+            <p className="text-sm font-semibold text-slate-200">
+              No matches returned for {selectedDate ? formatLongDate(selectedDate) : "this date"}.
+            </p>
+            <p className="text-xs text-slate-400 mt-1">
+              Try another day in the week strip. Empty provider results are shown honestly.
+            </p>
+          </div>
         </div>
       ) : (
-        <LeagueMatchGroups groups={groups} />
+        <div className="flex flex-col gap-3">
+          <StaleDataNotice stale={stale} reason={staleReason} />
+          <LeagueMatchGroups groups={groups} />
+        </div>
       )}
     </section>
   );

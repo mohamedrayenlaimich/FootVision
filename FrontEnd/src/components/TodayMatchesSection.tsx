@@ -7,6 +7,7 @@ import { groupMatchesByLeague } from "@/lib/matchUtils";
 import { formatLongDate, tunisDateString } from "@/lib/time";
 import { MatchCardSkeleton } from "./MatchCard";
 import { LeagueMatchGroups } from "./LeagueMatchGroups";
+import StaleDataNotice from "./StaleDataNotice";
 
 export default function TodayMatchesSection() {
   const [date, setDate] = useState<string>("");
@@ -14,6 +15,8 @@ export default function TodayMatchesSection() {
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [stale, setStale] = useState<boolean>(false);
+  const [staleReason, setStaleReason] = useState<string | null>(null);
 
   const load = useCallback(async (targetDate: string, initial: boolean) => {
     if (initial) setLoading(true);
@@ -21,6 +24,8 @@ export default function TodayMatchesSection() {
     try {
       const data = await fetchTodayMatches(targetDate);
       setMatches(data.matches || []);
+      setStale(Boolean(data.stale));
+      setStaleReason(data.stale_reason ?? null);
       setError(null);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Today's matches are unavailable.");
@@ -93,14 +98,20 @@ export default function TodayMatchesSection() {
           </button>
         </div>
       ) : groups.length === 0 ? (
-        <div className="rounded-xl border border-[#1e2a36] bg-[#0d131a] py-10 px-4 text-center">
-          <p className="text-sm font-semibold text-slate-200">No matches returned for today.</p>
-          <p className="text-xs text-slate-400 mt-1">
-            The configured provider has no fixtures for this date. Nothing is fabricated.
-          </p>
+        <div className="flex flex-col gap-3">
+          <StaleDataNotice stale={stale} reason={staleReason} />
+          <div className="rounded-xl border border-[#1e2a36] bg-[#0d131a] py-10 px-4 text-center">
+            <p className="text-sm font-semibold text-slate-200">No matches returned for today.</p>
+            <p className="text-xs text-slate-400 mt-1">
+              The configured provider has no fixtures for this date. Nothing is fabricated.
+            </p>
+          </div>
         </div>
       ) : (
-        <LeagueMatchGroups groups={groups} />
+        <div className="flex flex-col gap-3">
+          <StaleDataNotice stale={stale} reason={staleReason} />
+          <LeagueMatchGroups groups={groups} />
+        </div>
       )}
     </section>
   );

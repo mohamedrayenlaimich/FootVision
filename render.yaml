@@ -15,6 +15,10 @@ services:
         value: "1"
       - key: FRONTEND_ORIGIN
         value: "https://foot-vision.vercel.app"
+      - key: FIVE_DOLLAR_FOOTBALL_API_KEY
+        sync: false
+      - key: HIGHLIGHTLY_API_KEY
+        sync: false
       - key: API_FOOTBALL_KEY
         sync: false
       - key: FOOTBALL_DATA_API_KEY

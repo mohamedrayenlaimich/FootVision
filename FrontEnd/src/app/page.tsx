@@ -8,6 +8,7 @@ import LiveMatchAnalytics from "@/components/LiveMatchAnalytics";
 import LiveMatchesSection from "@/components/LiveMatchesSection";
 import TodayMatchesSection from "@/components/TodayMatchesSection";
 import MatchCalendarSection from "@/components/MatchCalendarSection";
+import FootballAttribution from "@/components/FootballAttribution";
 import { API_BASE_URL } from "@/lib/api/config";
 import {
   Activity,
@@ -168,6 +169,9 @@ export default function Home() {
             <LiveMatchesSection />
             <TodayMatchesSection />
             <MatchCalendarSection />
+            <div className="flex justify-end border-t border-[#1a2530] pt-4">
+              <FootballAttribution />
+            </div>
           </div>
         )}
 
@@ -199,9 +203,9 @@ export default function Home() {
             <span>FootVision AI · Football match intelligence</span>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3 text-slate-400">
-            <span>YOLOv8 · ByteTrack · Poisson demo</span>
-            <span aria-hidden="true">·</span>
-            <span>API-Football · football-data.org · Sportmonks</span>
+            <span>YOLOv8 �� ByteTrack �� Poisson demo</span>
+            <span aria-hidden="true">��</span>
+            <FootballAttribution />
           </div>
         </div>
       </footer>

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -11,11 +12,15 @@ from app.services.api_football.client import (
     APIFootballRateLimitError,
 )
 from app.services.api_football.fixtures import APIFootballFixtureService
+from app.services.five_dollar_football.client import FiveDollarRateLimitError
+from app.services.five_dollar_football.fixtures import FiveDollarFixtureService
 from app.services.football_data.client import (
     FootballDataAuthError,
     FootballDataRateLimitError,
 )
 from app.services.football_data.matches import FootballMatchService
+from app.services.highlightly.client import HighlightlyRateLimitError
+from app.services.highlightly.fixtures import HighlightlyFixtureService
 from app.services.sportmonks.calendar import sportmonks_calendar_service
 
 logger = logging.getLogger("matches.aggregator")
@@ -27,7 +32,9 @@ except ZoneInfoNotFoundError:
     TUNIS_TZ = timezone(timedelta(hours=1), name="Africa/Tunis")
 LIVE_CACHE_TTL_SECONDS = 60
 FIXTURES_CACHE_TTL_SECONDS = 600
+STALE_CACHE_TTL_SECONDS = 3600
 MAX_CALENDAR_DAYS = 7
+MATCH_DATA_ATTRIBUTION = "Football data by 5DollarFootballAPI"
 
 _AGGREGATE_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
@@ -36,6 +43,10 @@ _PLACEHOLDER_KEYS = {
     "your_api_key_here",
     "your_api_football_key_here",
     "your_sportmonks_token_here",
+    "your_five_dollar_football_api_key_here",
+    "your_highlightly_api_key_here",
+    "fb_live_your_key",
+    "YOUR_API_KEY",
 }
 
 _API_FOOTBALL_LIVE = {"1H", "HT", "2H", "ET", "BT", "P", "INT", "LIVE"}
@@ -44,6 +55,22 @@ _API_FOOTBALL_NOT_STARTED = {"NS", "TBD"}
 
 _FOOTBALL_DATA_FINISHED = {"FINISHED", "AWARDED"}
 _FOOTBALL_DATA_LIVE = {"IN_PLAY", "PAUSED"}
+
+_HIGHLIGHTLY_LIVE = {
+    "first half",
+    "half time",
+    "second half",
+    "extra time",
+    "break time",
+    "penalties",
+    "in progress",
+}
+_HIGHLIGHTLY_FINISHED = {
+    "finished",
+    "finished after penalties",
+    "finished after extra time",
+    "awarded",
+}
 
 
 class MatchesServiceError(Exception):
@@ -99,12 +126,16 @@ def _key_configured(value: Optional[str]) -> bool:
 
 def _configured_providers() -> List[str]:
     providers: List[str] = []
-    if _key_configured(settings.API_FOOTBALL_KEY):
-        providers.append("api-football")
+    if _key_configured(settings.FIVE_DOLLAR_FOOTBALL_API_KEY):
+        providers.append("5dollarfootball")
+    if _key_configured(settings.HIGHLIGHTLY_API_KEY):
+        providers.append("highlightly")
     if _key_configured(settings.FOOTBALL_DATA_API_KEY):
         providers.append("football-data")
     if _key_configured(settings.SPORTMONKS_API_TOKEN):
         providers.append("sportmonks")
+    if _key_configured(settings.API_FOOTBALL_KEY):
+        providers.append("api-football")
     return providers
 
 
@@ -134,6 +165,187 @@ def _football_data_status_label(status_raw: str) -> str:
     if code == "CANCELLED":
         return "CANC"
     return code or "NS"
+
+
+def _five_dollar_status_label(status_raw: str) -> str:
+    code = (status_raw or "").strip().lower()
+    if code == "in_play":
+        return "LIVE"
+    if code == "finished":
+        return "FT"
+    if code == "scheduled":
+        return "NS"
+    if code == "unknown":
+        return "UNKNOWN"
+    return code.upper() if code else "NS"
+
+
+def _five_dollar_minute(item: Dict[str, Any], label: str) -> Optional[int]:
+    if label != "LIVE":
+        return None
+    code = item.get("status_code")
+    if isinstance(code, bool):
+        return None
+    if isinstance(code, int):
+        return code
+    if isinstance(code, str):
+        text = code.strip().lower()
+        if text == "half":
+            return 45
+        if text.isdigit():
+            return int(text)
+    return None
+
+
+def _highlightly_status_label(description: str) -> str:
+    code = (description or "").strip().lower()
+    if code in _HIGHLIGHTLY_LIVE:
+        return "LIVE"
+    if code in _HIGHLIGHTLY_FINISHED:
+        return "FT"
+    if code in {"not started", "to be announced"}:
+        return "NS"
+    if code == "postponed":
+        return "PST"
+    if code == "cancelled":
+        return "CANC"
+    if code == "abandoned":
+        return "ABD"
+    if code == "suspended":
+        return "SUSP"
+    if code == "interrupted":
+        return "INT"
+    if not code:
+        return "NS"
+    return "UNKNOWN"
+
+
+def _highlightly_minute(state: Dict[str, Any], label: str) -> Optional[int]:
+    if label != "LIVE":
+        return None
+    clock = state.get("clock")
+    if isinstance(clock, bool):
+        return None
+    if isinstance(clock, int):
+        return clock
+    if isinstance(clock, float):
+        return int(clock)
+    if isinstance(clock, str) and clock.strip().isdigit():
+        return int(clock.strip())
+    return None
+
+
+def _parse_highlightly_score(state: Dict[str, Any]) -> Tuple[Optional[int], Optional[int]]:
+    score = state.get("score") or {}
+    if not isinstance(score, dict):
+        return None, None
+    current = score.get("current")
+    if not isinstance(current, str):
+        return None, None
+    match = re.match(r"^\s*(\d+)\s*[-:]\s*(\d+)\s*$", current)
+    if not match:
+        return None, None
+    return int(match.group(1)), int(match.group(2))
+
+
+def _normalize_five_dollar(item: Dict[str, Any]) -> Dict[str, Any]:
+    league = item.get("league") or {}
+    teams = item.get("teams") or {}
+    home = teams.get("home") or {}
+    away = teams.get("away") or {}
+    goals = item.get("goals") or {}
+    status_raw = str(item.get("status") or "")
+    label = _five_dollar_status_label(status_raw)
+    minute = _five_dollar_minute(item, label)
+
+    kickoff_raw = item.get("kickoff_utc") or ""
+    if not kickoff_raw and item.get("kickoff_ts") is not None:
+        try:
+            kickoff_raw = datetime.fromtimestamp(
+                int(item["kickoff_ts"]), tz=timezone.utc
+            ).isoformat()
+        except (TypeError, ValueError, OverflowError):
+            kickoff_raw = ""
+    kickoff, match_date, kickoff_tunis = _kickoff_fields(str(kickoff_raw))
+
+    round_raw = item.get("round")
+    round_text = str(round_raw) if round_raw not in (None, "") else None
+
+    return {
+        "id": item.get("id"),
+        "provider": "5dollarfootball",
+        "kickoff": kickoff,
+        "kickoff_tunis": kickoff_tunis,
+        "match_date": match_date,
+        "status": status_raw or label,
+        "status_label": label,
+        "minute": minute,
+        "league": {
+            "id": league.get("id"),
+            "name": league.get("name") or "Unknown League",
+            "logo": None,
+            "round": round_text,
+        },
+        "home_team": {
+            "id": home.get("id"),
+            "name": home.get("name") or "Home Team",
+            "logo": None,
+        },
+        "away_team": {
+            "id": away.get("id"),
+            "name": away.get("name") or "Away Team",
+            "logo": None,
+        },
+        "score": {
+            "home": goals.get("home"),
+            "away": goals.get("away"),
+        },
+    }
+
+
+def _normalize_highlightly(item: Dict[str, Any]) -> Dict[str, Any]:
+    league = item.get("league") or {}
+    home = item.get("homeTeam") or {}
+    away = item.get("awayTeam") or {}
+    state = item.get("state") or {}
+    description = str(state.get("description") or "")
+    label = _highlightly_status_label(description)
+    minute = _highlightly_minute(state, label)
+    home_score, away_score = _parse_highlightly_score(state)
+    kickoff, match_date, kickoff_tunis = _kickoff_fields(str(item.get("date") or ""))
+    round_raw = item.get("round")
+    round_text = str(round_raw) if round_raw not in (None, "") else None
+
+    return {
+        "id": item.get("id"),
+        "provider": "highlightly",
+        "kickoff": kickoff,
+        "kickoff_tunis": kickoff_tunis,
+        "match_date": match_date,
+        "status": description or label,
+        "status_label": label,
+        "minute": minute,
+        "league": {
+            "id": league.get("id"),
+            "name": league.get("name") or "Unknown League",
+            "logo": league.get("logo"),
+            "round": round_text,
+        },
+        "home_team": {
+            "id": home.get("id"),
+            "name": home.get("name") or "Home Team",
+            "logo": home.get("logo"),
+        },
+        "away_team": {
+            "id": away.get("id"),
+            "name": away.get("name") or "Away Team",
+            "logo": away.get("logo"),
+        },
+        "score": {
+            "home": home_score,
+            "away": away_score,
+        },
+    }
 
 
 def _normalize_api_football(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -340,18 +552,49 @@ async def _fetch_sportmonks(from_date: str, to_date: str, live: bool) -> List[Di
     return [_normalize_sportmonks(f) for f in fixtures]
 
 
+async def _fetch_five_dollar(from_date: str, to_date: str, live: bool) -> List[Dict[str, Any]]:
+    service = FiveDollarFixtureService()
+    if live:
+        fixtures = await service.get_live_fixtures()
+    else:
+        fixtures = await service.get_fixtures_for_dates(from_date, to_date)
+    return [_normalize_five_dollar(f) for f in fixtures]
+
+
+async def _fetch_highlightly(from_date: str, to_date: str, live: bool) -> List[Dict[str, Any]]:
+    service = HighlightlyFixtureService()
+    if live:
+        matches = await service.get_live_matches(from_date)
+    else:
+        matches = await service.get_matches_for_dates(from_date, to_date)
+    return [_normalize_highlightly(m) for m in matches]
+
+
 _PROVIDER_FETCHERS = {
-    "api-football": _fetch_api_football,
+    "5dollarfootball": _fetch_five_dollar,
+    "five-dollar-football": _fetch_five_dollar,
+    "highlightly": _fetch_highlightly,
     "football-data": _fetch_football_data,
     "sportmonks": _fetch_sportmonks,
+    "api-football": _fetch_api_football,
 }
 
 
 def _is_rate_limit_error(provider: str, err: Exception) -> bool:
-    if isinstance(err, (APIFootballRateLimitError, FootballDataRateLimitError)):
+    if isinstance(
+        err,
+        (
+            APIFootballRateLimitError,
+            FootballDataRateLimitError,
+            FiveDollarRateLimitError,
+            HighlightlyRateLimitError,
+        ),
+    ):
         return True
     text = str(err).lower()
-    return provider == "sportmonks" and ("429" in text or "rate limit" in text or "too many" in text)
+    return provider in {"sportmonks", "5dollarfootball", "five-dollar-football", "highlightly"} and (
+        "429" in text or "rate limit" in text or "too many" in text or "quota" in text
+    )
 
 
 async def _fetch_provider(provider: str, from_date: str, to_date: str, live: bool) -> List[Dict[str, Any]]:
@@ -361,10 +604,12 @@ async def _fetch_provider(provider: str, from_date: str, to_date: str, live: boo
 
 class MatchesAggregatorService:
     """
-    Unified match feed across API-Football, football-data.org and Sportmonks.
+    Unified match feed across 5DollarFootballAPI, Highlightly, football-data.org,
+    Sportmonks and API-Football.
 
     - Real provider data only; no mock or invented matches.
     - Results are cached in memory: 60s for live, 10 min for fixtures/calendar.
+    - A short-lived stale cache is returned only when all providers fail.
     - Provider rate-limit responses are never retried in a loop and fall back to
       the next configured provider; if none succeed an honest error is raised.
     """
@@ -383,6 +628,15 @@ class MatchesAggregatorService:
             return None
         expires_at, data = entry
         if expires_at > time.monotonic():
+            return data
+        return None
+
+    def _cache_get_stale(self, key: str) -> Optional[Dict[str, Any]]:
+        entry = _AGGREGATE_CACHE.get(key)
+        if not entry:
+            return None
+        expires_at, data = entry
+        if expires_at + STALE_CACHE_TTL_SECONDS > time.monotonic():
             return data
         _AGGREGATE_CACHE.pop(key, None)
         return None
@@ -407,8 +661,9 @@ class MatchesAggregatorService:
         providers = self._providers()
         if not providers:
             raise MatchesUnavailableError(
-                "No football data provider is configured. Set API_FOOTBALL_KEY, "
-                "FOOTBALL_DATA_API_KEY or SPORTMONKS_API_TOKEN on the backend."
+                "No football data provider is configured. Set FIVE_DOLLAR_FOOTBALL_API_KEY, "
+                "HIGHLIGHTLY_API_KEY, FOOTBALL_DATA_API_KEY, SPORTMONKS_API_TOKEN or "
+                "API_FOOTBALL_KEY on the backend."
             )
 
         errors: List[Tuple[str, Exception]] = []
@@ -436,6 +691,8 @@ class MatchesAggregatorService:
                     "provider": provider,
                     "from": from_date if not live else None,
                     "to": to_date if not live else None,
+                    "stale": False,
+                    "stale_reason": None,
                     "matches": matches,
                 }
                 self._cache_set(cache_key, result, ttl)
@@ -451,12 +708,24 @@ class MatchesAggregatorService:
                 "provider": empty_provider,
                 "from": from_date if not live else None,
                 "to": to_date if not live else None,
+                "stale": False,
+                "stale_reason": None,
                 "matches": [],
             }
             self._cache_set(cache_key, result, ttl)
             return result
 
-        if any(_is_rate_limit_error(p, e) for p, e in errors):
+        is_rate_limited = any(_is_rate_limit_error(p, e) for p, e in errors)
+        stale = self._cache_get_stale(cache_key)
+        if stale is not None:
+            stale_result = dict(stale)
+            stale_result["stale"] = True
+            stale_result["stale_reason"] = (
+                "rate_limit" if is_rate_limited else "provider_unavailable"
+            )
+            return stale_result
+
+        if is_rate_limited:
             raise MatchesRateLimitError(
                 "Football data provider rate limit reached. Please try again shortly."
             )

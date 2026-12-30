@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 
 from app.schemas.matches import MatchesResponseSchema
 from app.services.matches_aggregator import (
+    MATCH_DATA_ATTRIBUTION,
     MatchProviderError,
     MatchesRateLimitError,
     MatchesUnavailableError,
@@ -42,7 +43,7 @@ def _handle_service_error(err: Exception) -> None:
     summary="Get today's matches (Africa/Tunis)",
     description=(
         "Return real fixtures for a given date (default: today in Africa/Tunis). "
-        "Uses configured football-data.org / API-Football / Sportmonks providers. "
+        "Uses 5DollarFootballAPI first, then configured fallback providers. "
         "Fixtures are cached for 10 minutes."
     ),
 )
@@ -74,6 +75,9 @@ async def get_today_matches(
         "date": day,
         "count": result.get("count", 0),
         "provider": result.get("provider"),
+        "stale": result.get("stale", False),
+        "stale_reason": result.get("stale_reason"),
+        "attribution": MATCH_DATA_ATTRIBUTION,
         "matches": result.get("matches", []),
     }
 
@@ -100,6 +104,9 @@ async def get_live_matches():
         "timezone": result.get("timezone", "Africa/Tunis"),
         "count": result.get("count", 0),
         "provider": result.get("provider"),
+        "stale": result.get("stale", False),
+        "stale_reason": result.get("stale_reason"),
+        "attribution": MATCH_DATA_ATTRIBUTION,
         "matches": result.get("matches", []),
     }
 
@@ -145,5 +152,8 @@ async def get_calendar_matches(
         "to": to_date,
         "count": result.get("count", 0),
         "provider": result.get("provider"),
+        "stale": result.get("stale", False),
+        "stale_reason": result.get("stale_reason"),
+        "attribution": MATCH_DATA_ATTRIBUTION,
         "matches": result.get("matches", []),
     }

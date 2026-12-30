@@ -16,12 +16,15 @@ import pytest  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def _clear_api_football_cache():
-    """Prevent the API-Football TTL cache from leaking responses between tests."""
+    """Prevent provider TTL/quota state from leaking responses between tests."""
     from app.services.api_football import client as api_client
+    from app.services.five_dollar_football.client import clear_five_dollar_quota_state
     from app.services.matches_aggregator import clear_matches_cache
 
     api_client._CACHE.clear()
     clear_matches_cache()
+    clear_five_dollar_quota_state()
     yield
     api_client._CACHE.clear()
     clear_matches_cache()
+    clear_five_dollar_quota_state()

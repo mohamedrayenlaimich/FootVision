@@ -50,6 +50,9 @@ class MatchesResponseSchema(BaseModel):
     date: Optional[str] = None
     from_: Optional[str] = Field(default=None, serialization_alias="from")
     to: Optional[str] = None
+    stale: bool = False
+    stale_reason: Optional[str] = None
+    attribution: str = "Football data by 5DollarFootballAPI"
     matches: List[NormalizedMatchSchema] = Field(default_factory=list)
 
     model_config = ConfigDict(extra="ignore", populate_by_name=True)

@@ -38,6 +38,9 @@ export interface MatchesResponse {
   date?: string;
   from?: string;
   to?: string;
+  stale?: boolean;
+  stale_reason?: string | null;
+  attribution?: string;
   matches: NormalizedMatch[];
 }
 

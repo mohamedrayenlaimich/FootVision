@@ -5,12 +5,15 @@ import { Radio, RefreshCw, AlertTriangle } from "lucide-react";
 import { fetchLiveMatches, NormalizedMatch } from "@/lib/api/matches";
 import { MatchCardSkeleton } from "./MatchCard";
 import { MatchGrid } from "./LeagueMatchGroups";
+import StaleDataNotice from "./StaleDataNotice";
 
 export default function LiveMatchesSection() {
   const [matches, setMatches] = useState<NormalizedMatch[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [stale, setStale] = useState<boolean>(false);
+  const [staleReason, setStaleReason] = useState<string | null>(null);
 
   const load = useCallback(async (initial: boolean) => {
     if (initial) setLoading(true);
@@ -18,6 +21,8 @@ export default function LiveMatchesSection() {
     try {
       const data = await fetchLiveMatches();
       setMatches(data.matches || []);
+      setStale(Boolean(data.stale));
+      setStaleReason(data.stale_reason ?? null);
       setError(null);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Live matches are unavailable.");
@@ -117,6 +122,7 @@ export default function LiveMatchesSection() {
               </button>
             </div>
           )}
+          <StaleDataNotice stale={stale} reason={staleReason} />
           {matches.length === 0 ? (
             <div className="rounded-xl border border-[#1e2a36] bg-[#0d131a] py-10 px-4 text-center">
               <p className="text-sm font-semibold text-slate-200">No matches are live right now.</p>

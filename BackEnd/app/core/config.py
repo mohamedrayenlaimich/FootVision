@@ -83,6 +83,18 @@ class Settings:
         os.path.join(REPO_ROOT, "AI", "models", "yolov8n.pt"),
     )
 
+    # 5DollarFootballAPI Settings (primary match provider)
+    # Loaded from env / BackEnd/.env - NEVER hardcoded here.
+    FIVE_DOLLAR_FOOTBALL_API_KEY: str = os.getenv("FIVE_DOLLAR_FOOTBALL_API_KEY", "")
+    FIVE_DOLLAR_FOOTBALL_BASE_URL: str = os.getenv(
+        "FIVE_DOLLAR_FOOTBALL_BASE_URL", "https://api.5dollarfootballapi.com/v1"
+    )
+
+    # Highlightly Football API Settings (fallback match provider)
+    # Loaded from env / BackEnd/.env - NEVER hardcoded here.
+    HIGHLIGHTLY_API_KEY: str = os.getenv("HIGHLIGHTLY_API_KEY", "")
+    HIGHLIGHTLY_BASE_URL: str = os.getenv("HIGHLIGHTLY_BASE_URL", "https://soccer.highlightly.net")
+
     # Football Data API Settings (football-data.org)
     # Loaded from BackEnd/.env - NEVER hardcoded here.
     FOOTBALL_DATA_API_KEY: str = os.getenv("FOOTBALL_DATA_API_KEY", "")
