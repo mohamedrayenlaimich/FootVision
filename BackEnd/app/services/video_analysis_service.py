@@ -21,6 +21,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -60,6 +63,231 @@ def _load_yolo_class():
 
         YOLO = UltralyticsYOLO
     return YOLO
+
+
+def _ffmpeg_candidates() -> List[str]:
+    candidates: List[str] = []
+    system_ffmpeg = shutil.which("ffmpeg")
+    if system_ffmpeg:
+        candidates.append(system_ffmpeg)
+    try:
+        import imageio_ffmpeg
+
+        imageio_ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if imageio_ffmpeg_exe and imageio_ffmpeg_exe not in candidates:
+            candidates.append(imageio_ffmpeg_exe)
+    except Exception as exc:
+        logger.debug("imageio-ffmpeg unavailable: %s", exc)
+    return candidates
+
+
+def _find_ffprobe(ffmpeg_exe: Optional[str] = None) -> Optional[str]:
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe:
+        return ffprobe
+    if ffmpeg_exe:
+        ffmpeg_path = Path(ffmpeg_exe)
+        for candidate_name in ("ffprobe", "ffprobe.exe"):
+            candidate = ffmpeg_path.with_name(candidate_name)
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+def _has_faststart(video_path: str) -> bool:
+    moov_pos: Optional[int] = None
+    mdat_pos: Optional[int] = None
+    offset = 0
+    with open(video_path, "rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            if moov_pos is None:
+                index = chunk.find(b"moov")
+                if index != -1:
+                    moov_pos = offset + index
+            if mdat_pos is None:
+                index = chunk.find(b"mdat")
+                if index != -1:
+                    mdat_pos = offset + index
+            if moov_pos is not None and mdat_pos is not None:
+                break
+            offset += len(chunk)
+    return moov_pos is not None and mdat_pos is not None and moov_pos < mdat_pos
+
+
+def _probe_video_metadata(video_path: str, ffmpeg_exe: Optional[str] = None) -> Dict[str, object]:
+    ffprobe_exe = _find_ffprobe(ffmpeg_exe)
+    if ffprobe_exe:
+        try:
+            cmd = [
+                ffprobe_exe,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-count_frames",
+                "-show_entries",
+                "stream=codec_name,pix_fmt,duration,nb_read_frames:format=duration",
+                "-of",
+                "json",
+                video_path,
+            ]
+            completed = subprocess.run(cmd, capture_output=True, text=True, check=True)
+            payload = json.loads(completed.stdout or "{}")
+            stream = (payload.get("streams") or [{}])[0]
+            format_info = payload.get("format") or {}
+            frames_raw = stream.get("nb_read_frames") or 0
+            duration_raw = stream.get("duration") or format_info.get("duration") or 0
+            return {
+                "codec_name": str(stream.get("codec_name") or "").lower(),
+                "pix_fmt": str(stream.get("pix_fmt") or "").lower(),
+                "duration_seconds": float(duration_raw or 0),
+                "frame_count": int(frames_raw or 0),
+                "faststart": _has_faststart(video_path),
+            }
+        except Exception as exc:
+            logger.warning("ffprobe metadata check failed for %s: %s", video_path, exc)
+
+    ffmpeg = ffmpeg_exe or next(iter(_ffmpeg_candidates()), None)
+    if not ffmpeg:
+        raise RuntimeError("Neither ffprobe nor ffmpeg is available to verify the annotated video.")
+
+    completed = subprocess.run(
+        [ffmpeg, "-hide_banner", "-i", video_path],
+        capture_output=True,
+        text=True,
+    )
+    info = completed.stderr or ""
+    duration_match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", info)
+    duration_seconds = 0.0
+    if duration_match:
+        hours, minutes, seconds = duration_match.groups()
+        duration_seconds = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+    codec_name = ""
+    pix_fmt = ""
+    for line in info.splitlines():
+        if "Video:" not in line:
+            continue
+        video_info = line.split("Video:", 1)[1].strip()
+        codec_name = video_info.split()[0].split(",")[0].strip().lower()
+        pix_match = re.search(r"\b(yuv420p|yuvj420p|yuv422p|yuv444p|nv12|rgb24|bgr24|gray)\b", video_info)
+        if pix_match:
+            pix_fmt = pix_match.group(1).lower()
+        break
+
+    frame_count = 0
+    try:
+        import imageio_ffmpeg
+
+        frame_count, counted_seconds = imageio_ffmpeg.count_frames_and_secs(video_path)
+        if duration_seconds <= 0:
+            duration_seconds = float(counted_seconds or 0)
+    except Exception as exc:
+        logger.debug("imageio-ffmpeg frame count unavailable for %s: %s", video_path, exc)
+
+    if frame_count <= 0:
+        cap = cv2.VideoCapture(video_path)
+        try:
+            frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+            if duration_seconds <= 0:
+                fps = float(cap.get(cv2.CAP_PROP_FPS) or 0)
+                if fps > 0:
+                    duration_seconds = frame_count / fps
+        finally:
+            cap.release()
+
+    return {
+        "codec_name": codec_name,
+        "pix_fmt": pix_fmt,
+        "duration_seconds": duration_seconds,
+        "frame_count": int(frame_count or 0),
+        "faststart": _has_faststart(video_path),
+    }
+
+
+def _transcode_to_h264(source_path: str, target_path: str) -> Dict[str, object]:
+    candidates = _ffmpeg_candidates()
+    if not candidates:
+        raise RuntimeError(
+            "FFmpeg is unavailable. Install ffmpeg or imageio-ffmpeg to encode playable H.264 video."
+        )
+
+    target = Path(target_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    failures: List[str] = []
+    for ffmpeg_exe in candidates:
+        try:
+            if target.exists():
+                target.unlink()
+            cmd = [
+                ffmpeg_exe,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                source_path,
+                "-map",
+                "0:v:0",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                "-pix_fmt",
+                "yuv420p",
+                "-vf",
+                "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                "-movflags",
+                "+faststart",
+                "-f",
+                "mp4",
+                str(target),
+            ]
+            completed = subprocess.run(cmd, capture_output=True, text=True)
+            if completed.returncode != 0:
+                detail = (completed.stderr or completed.stdout or "").strip()[-800:]
+                raise RuntimeError(detail or f"ffmpeg exited with code {completed.returncode}")
+            if not target.exists() or target.stat().st_size <= 0:
+                raise RuntimeError("ffmpeg did not produce a non-empty output file")
+
+            metadata = _probe_video_metadata(str(target), ffmpeg_exe=ffmpeg_exe)
+            if metadata.get("codec_name") != "h264" or metadata.get("pix_fmt") != "yuv420p":
+                raise RuntimeError(
+                    f"unexpected codec/pix_fmt: {metadata.get('codec_name')}/{metadata.get('pix_fmt')}"
+                )
+            if int(metadata.get("frame_count") or 0) <= 0 or float(metadata.get("duration_seconds") or 0) <= 0:
+                raise RuntimeError("encoded video has zero frames or zero duration")
+            if not metadata.get("faststart"):
+                raise RuntimeError("encoded MP4 is missing faststart moov placement")
+            return metadata
+        except Exception as exc:
+            failures.append(f"{ffmpeg_exe}: {exc}")
+            if target.exists():
+                try:
+                    target.unlink()
+                except OSError:
+                    pass
+
+    raise RuntimeError(
+        "Failed to re-encode annotated video to H.264/yuv420p/faststart. "
+        + " | ".join(failures)
+    )
+
+
+def _output_artifact_paths(output_video_path: str, output_telemetry_path: str) -> List[str]:
+    output_path = Path(output_video_path)
+    return [
+        str(output_path),
+        str(output_path.with_suffix(".avi")),
+        str(output_path.with_name(f"{output_path.stem}_web.mp4")),
+        output_telemetry_path,
+    ]
 
 
 def _cleanup_output_files(paths: List[str]) -> None:
@@ -208,15 +436,21 @@ class VideoAnalysisPipeline:
             show_hud=True,
         )
 
+        final_output_path = str(Path(output_video_path).with_suffix(".mp4"))
+        working_output_path = final_output_path
+
         # Video writer setup
         fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-        os.makedirs(os.path.dirname(output_video_path), exist_ok=True)
-        writer = cv2.VideoWriter(output_video_path, fourcc, fps, (width, height))
+        os.makedirs(os.path.dirname(final_output_path) or ".", exist_ok=True)
+        writer = cv2.VideoWriter(working_output_path, fourcc, fps, (width, height))
         if not writer.isOpened():
-            # Fallback to XVID
-            alt_path = output_video_path.replace(".mp4", ".avi")
+            # Fallback to XVID in AVI, then re-encode to H.264 MP4 below.
+            alt_path = str(Path(final_output_path).with_suffix(".avi"))
             writer = cv2.VideoWriter(alt_path, cv2.VideoWriter_fourcc(*"XVID"), fps, (width, height))
-            output_video_path = alt_path
+            if not writer.isOpened():
+                _cleanup_output_files(_output_artifact_paths(final_output_path, output_telemetry_path))
+                raise RuntimeError("Could not initialize annotated video writer.")
+            working_output_path = alt_path
 
         frame_idx = 0
         ball_detected_count = 0
@@ -232,24 +466,18 @@ class VideoAnalysisPipeline:
         t_start = time.perf_counter()
 
         while True:
+            if max_frames and frame_idx >= max_frames:
+                break
             ret, frame = cap.read()
             if not ret:
                 break
 
             frame_idx += 1
-            if max_frames and frame_idx > max_frames:
-                break
 
             if timeout_seconds is not None and (time.perf_counter() - t_start) >= timeout_seconds:
                 cap.release()
                 writer.release()
-                _cleanup_output_files([
-                    output_video_path,
-                    output_video_path.replace(".mp4", ".avi"),
-                    output_video_path.replace(".mp4", "_web.mp4"),
-                    output_video_path.replace(".avi", "_web.mp4"),
-                    output_telemetry_path,
-                ])
+                _cleanup_output_files(_output_artifact_paths(final_output_path, output_telemetry_path))
                 raise TimeoutError(
                     f"Video processing exceeded the {timeout_seconds:g}-second job timeout. "
                     "Try a shorter clip or a higher frame stride."
@@ -278,13 +506,7 @@ class VideoAnalysisPipeline:
                 except Exception:
                     cap.release()
                     writer.release()
-                    _cleanup_output_files([
-                        output_video_path,
-                        output_video_path.replace(".mp4", ".avi"),
-                        output_video_path.replace(".mp4", "_web.mp4"),
-                        output_video_path.replace(".avi", "_web.mp4"),
-                        output_telemetry_path,
-                    ])
+                    _cleanup_output_files(_output_artifact_paths(final_output_path, output_telemetry_path))
                     raise
 
                 person_tracks: List[Dict] = []
@@ -437,28 +659,39 @@ class VideoAnalysisPipeline:
         cap.release()
         writer.release()
 
-        # Convert to Web-compatible H.264 (yuv420p + faststart) for HTML5 video playback
+        # Re-encode to browser-compatible H.264/yuv420p/faststart MP4 and verify it.
         try:
-            import subprocess
-            import imageio_ffmpeg
-            ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
-            web_output_path = output_video_path.replace(".mp4", "_web.mp4")
-            cmd = [
-                ffmpeg_exe, "-y",
-                "-i", output_video_path,
-                "-c:v", "libx264",
-                "-preset", "veryfast",
-                "-crf", "23",
-                "-pix_fmt", "yuv420p",
-                "-movflags", "+faststart",
-                web_output_path,
-            ]
-            subprocess.run(cmd, check=True, capture_output=True)
-            if os.path.exists(web_output_path) and os.path.getsize(web_output_path) > 0:
-                os.replace(web_output_path, output_video_path)
-                logger.info(f"Successfully converted {output_video_path} to H.264 web MP4.")
-        except Exception as e:
-            logger.warning(f"H.264 web transcoding notice: {e}")
+            web_output_path = str(
+                Path(final_output_path).with_name(f"{Path(final_output_path).stem}_web.mp4")
+            )
+            _transcode_to_h264(working_output_path, web_output_path)
+            os.replace(web_output_path, final_output_path)
+            if working_output_path != final_output_path and os.path.exists(working_output_path):
+                os.remove(working_output_path)
+
+            metadata = _probe_video_metadata(final_output_path)
+            if metadata.get("codec_name") != "h264" or metadata.get("pix_fmt") != "yuv420p":
+                raise RuntimeError(
+                    f"Final output is {metadata.get('codec_name')}/{metadata.get('pix_fmt')}, expected h264/yuv420p."
+                )
+            if int(metadata.get("frame_count") or 0) != frame_idx:
+                raise RuntimeError(
+                    f"Final output frame count {metadata.get('frame_count')} does not match processed frames {frame_idx}."
+                )
+            if float(metadata.get("duration_seconds") or 0) <= 0:
+                raise RuntimeError("Final output duration is zero.")
+            if not metadata.get("faststart"):
+                raise RuntimeError("Final output MP4 is missing faststart moov placement.")
+            output_video_path = final_output_path
+            logger.info(
+                "Successfully encoded %s as H.264/yuv420p/faststart (%s frames, %.2fs).",
+                output_video_path,
+                metadata.get("frame_count"),
+                metadata.get("duration_seconds"),
+            )
+        except Exception:
+            _cleanup_output_files(_output_artifact_paths(final_output_path, output_telemetry_path))
+            raise
 
         elapsed_total = round(time.perf_counter() - t_start, 2)
         ball_visibility_pct = round((ball_detected_count / max(1, frame_idx)) * 100, 1)
@@ -481,6 +714,11 @@ class VideoAnalysisPipeline:
             "referee_ids": list(referee_ids),
             "ball_visibility_percentage": ball_visibility_pct,
             "output_video_path": output_video_path,
+            "output_codec": metadata.get("codec_name"),
+            "output_pix_fmt": metadata.get("pix_fmt"),
+            "output_duration_seconds": metadata.get("duration_seconds"),
+            "output_frame_count": metadata.get("frame_count"),
+            "output_faststart": metadata.get("faststart"),
             "telemetry_samples_count": len(per_frame_telemetry),
         }
 

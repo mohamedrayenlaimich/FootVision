@@ -10,10 +10,10 @@ from collections import deque
 from pathlib import Path
 from threading import Lock
 from time import monotonic
-from typing import Optional, TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING, Tuple
 
 from fastapi import APIRouter, UploadFile, File, HTTPException, BackgroundTasks, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 
 from app.core.config import settings
 from app.schemas.video import VideoUploadResponse, VideoStatusResponse, VideoTelemetryResponse
@@ -630,25 +630,129 @@ def find_original_video(video_id: str, job: Optional[dict] = None) -> Optional[s
     return None
 
 
-@router.get("/stream/{video_id}", summary="Stream annotated video")
-def stream_processed_video(video_id: str):
+def _video_media_type(file_path: str) -> str:
+    extension = Path(file_path).suffix.lower()
+    return {
+        ".mp4": "video/mp4",
+        ".avi": "video/x-msvideo",
+        ".mov": "video/quicktime",
+        ".mkv": "video/x-matroska",
+    }.get(extension, "application/octet-stream")
+
+
+def _parse_range_header(range_header: str, file_size: int) -> Optional[Tuple[int, int]]:
+    if not range_header:
+        return None
+    value = range_header.strip()
+    if not value.lower().startswith("bytes="):
+        raise ValueError("Unsupported range unit")
+    spec = value[6:].strip()
+    if not spec or "," in spec or "-" not in spec:
+        raise ValueError("Invalid range specification")
+    start_text, end_text = spec.split("-", 1)
+    if not start_text and not end_text:
+        raise ValueError("Empty range specification")
+    if not start_text:
+        suffix_length = int(end_text)
+        if suffix_length <= 0 or file_size <= 0:
+            raise ValueError("Invalid suffix range")
+        start = max(file_size - suffix_length, 0)
+        end = file_size - 1
+        return start, end
+    start = int(start_text)
+    end = int(end_text) if end_text else file_size - 1
+    if start < 0 or end < start or start >= file_size:
+        raise ValueError("Range is outside file bounds")
+    return start, min(end, file_size - 1)
+
+
+def _iter_file_range(file_path: str, start: int, end: int, chunk_size: int = 256 * 1024):
+    with open(file_path, "rb") as file_handle:
+        file_handle.seek(start)
+        remaining = end - start + 1
+        while remaining > 0:
+            chunk = file_handle.read(min(chunk_size, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            yield chunk
+
+
+def _range_file_response(request: Request, file_path: str):
+    media_type = _video_media_type(file_path)
+    file_size = os.path.getsize(file_path)
+    range_header = request.headers.get("range")
+    if not range_header:
+        if request.method == "HEAD":
+            return Response(
+                status_code=200,
+                media_type=media_type,
+                headers={
+                    "Accept-Ranges": "bytes",
+                    "Content-Length": str(file_size),
+                },
+            )
+        return FileResponse(
+            file_path,
+            media_type=media_type,
+            headers={"Accept-Ranges": "bytes"},
+        )
+
+    try:
+        byte_range = _parse_range_header(range_header, file_size)
+    except ValueError:
+        return Response(
+            status_code=416,
+            headers={
+                "Accept-Ranges": "bytes",
+                "Content-Range": f"bytes */{file_size}",
+            },
+        )
+    if byte_range is None:
+        return Response(
+            status_code=416,
+            headers={
+                "Accept-Ranges": "bytes",
+                "Content-Range": f"bytes */{file_size}",
+            },
+        )
+
+    start, end = byte_range
+    content_length = end - start + 1
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Range": f"bytes {start}-{end}/{file_size}",
+        "Content-Length": str(content_length),
+    }
+    if request.method == "HEAD":
+        return Response(status_code=206, media_type=media_type, headers=headers)
+    return StreamingResponse(
+        _iter_file_range(file_path, start, end),
+        status_code=206,
+        media_type=media_type,
+        headers=headers,
+    )
+
+
+@router.api_route("/stream/{video_id}", methods=["GET", "HEAD"], summary="Stream annotated video")
+def stream_processed_video(video_id: str, request: Request):
     job = processing_jobs.get(video_id)
     out_path = find_processed_video(video_id, job)
 
     if not out_path or not os.path.exists(out_path):
         raise HTTPException(status_code=404, detail="Processed video not available yet")
 
-    return FileResponse(out_path, media_type="video/mp4", headers={"Accept-Ranges": "bytes"})
+    return _range_file_response(request, out_path)
 
 
-@router.get("/original/{video_id}", summary="Stream original uploaded video")
-def stream_original_video(video_id: str):
+@router.api_route("/original/{video_id}", methods=["GET", "HEAD"], summary="Stream original uploaded video")
+def stream_original_video(video_id: str, request: Request):
     job = processing_jobs.get(video_id)
     orig_path = find_original_video(video_id, job)
     if not orig_path or not os.path.exists(orig_path):
         raise HTTPException(status_code=404, detail="Original video file not found")
 
-    return FileResponse(orig_path, media_type="video/mp4", headers={"Accept-Ranges": "bytes"})
+    return _range_file_response(request, orig_path)
 
 
 @router.get("/download/{video_id}", summary="Download processed annotated video")
@@ -662,7 +766,7 @@ def download_processed_video(video_id: str):
     filename = job.get("filename", "match.mp4") if job else "match.mp4"
     return FileResponse(
         out_path,
-        media_type="video/mp4",
+        media_type=_video_media_type(out_path),
         filename=f"annotated_{filename}",
     )
 
